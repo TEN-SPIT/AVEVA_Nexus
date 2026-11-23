@@ -87,6 +87,11 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Panel\panel.html">
+      <LogicalName>AVEVA_Nexus.Panel.panel.html</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="Addin\AVEVA_Nexux_Addin.cs" />
     <Compile Include="Controllers\ElementController.cs" />
     <Compile Include="Controllers\PmlController.cs" />
@@ -96,6 +101,7 @@
     <Compile Include="Http\RouteContext.cs" />
     <Compile Include="Http\CorsPolicy.cs" />
     <Compile Include="Http\Router.cs" />
+    <Compile Include="Http\PanelPage.cs" />
     <Compile Include="Http\BatchRunner.cs" />
     <Compile Include="Http\JsonBody.cs" />
     <Compile Include="Models\BatchModels.cs" />
