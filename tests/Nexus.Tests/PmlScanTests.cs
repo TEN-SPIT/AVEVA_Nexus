@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using AVEVA_Nexus.Scripts;
 
 namespace Nexus.Tests
@@ -35,6 +36,18 @@ namespace Nexus.Tests
             new[] { "rehash all lower", "pml rehash all" },
             new[] { "import", "import 'System.IO'" },
             new[] { "using namespace", "using namespace 'System.IO'" },
+            new[] { "upper macro after THEN", "IF (TRUE) THEN $M/x.mac" },
+            new[] { "upper macro after ELSE", "ELSE $M/x.mac" },
+            new[] { "upper macro after DO", "DO $M/x.mac" },
+            new[] { "upper macro after ANY", "HANDLE ANY $M/x" },
+            new[] { "upper synonym after THEN", "IF (X) THEN $S A=SAV" },
+            new[] { "upper synonym after ELSE", "ELSE $S A=SAV" },
+            new[] { "upper synonym after DO", "DO $S A=SAV" },
+            new[] { "upper synonym after ANY", "HANDLE ANY $S A=SAV" },
+            new[] { "upper expansion after THEN", "IF (X) THEN $!cmd" },
+            new[] { "upper expansion after ELSE", "ELSE $!cmd" },
+            new[] { "upper expansion after DO", "DO $!cmd" },
+            new[] { "upper expansion after ANY", "HANDLE ANY $!cmd" },
             new[] { "QUIT", "QUIT" },
             new[] { "EXIT", "EXIT" },
             new[] { "FINISH", "FINISH" },
@@ -103,6 +116,21 @@ namespace Nexus.Tests
                 Check.True(PmlScan.Forbidden("if (true) then\tsavework") != null, "tab");
             });
 
+            Program.Run("Scan_gives_the_same_verdict_with_CRLF_and_tabs_as_with_LF", () =>
+            {
+                foreach (var c in Bypasses.Concat(Legit))
+                {
+                    var lf = c[1];
+                    string expected = PmlScan.Forbidden(lf);
+                    bool expectedSave = PmlScan.HasSaveCommand(lf);
+                    foreach (var variant in new[] { lf.Replace("\n", "\r\n"), lf.Replace(" ", "\t") })
+                    {
+                        Check.Equal(expected, PmlScan.Forbidden(variant), "forbidden: " + c[0]);
+                        Check.True(expectedSave == PmlScan.HasSaveCommand(variant), "save: " + c[0]);
+                    }
+                }
+            });
+
             Program.Run("Scan_references_are_distinct_and_in_order", () =>
             {
                 var r = PmlScan.References("CE /A\n!x = =12/34 + 5/6");
@@ -126,7 +154,10 @@ namespace Nexus.Tests
             {
                 var long1 = new string('a', 10000);
                 var long2 = new string(';', 10000);
-                PmlScan.Forbidden(long1); PmlScan.Forbidden(long2); PmlScan.HasSaveCommand(long1);
+                Check.Equal(null, PmlScan.Forbidden(long1), "long legit line");
+                Check.Equal(null, PmlScan.Forbidden("!x = 1 " + long1), "long legit line 2");
+                Check.True(PmlScan.Forbidden("quit " + long1) != null, "quit with long tail");
+                PmlScan.Forbidden(long2); PmlScan.HasSaveCommand(long1);
                 PmlScan.References(long1 + " /X");
                 PmlScan.Forbidden("CE /BOMBA-ÁREA");
                 Check.Equal(1, PmlScan.References("CE /BOMBA-ÁREA").Count, "ref");

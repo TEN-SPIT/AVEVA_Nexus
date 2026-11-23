@@ -20,7 +20,7 @@ namespace AVEVA_Nexus.Scripts
         const int MaxDeletes = 50;
         static readonly TimeSpan Timeout = TimeSpan.FromSeconds(2);
 
-        const string StatementStart = @"(?:^|;|\b(?:then|else|do|any)\b|\)|\$[A-OQ-Za-oq-z]\s+|\$\s+)\s*";
+        const string StatementStart = @"(?:^|;|\b(?i:then|else|do|any)\b|\)|\$[A-OQ-Za-oq-z]\s+|\$\s+)\s*";
 
         static Regex Rx(string pattern) { return new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, Timeout); }
         static Regex RxCase(string pattern) { return new Regex(pattern, RegexOptions.CultureInvariant, Timeout); }
