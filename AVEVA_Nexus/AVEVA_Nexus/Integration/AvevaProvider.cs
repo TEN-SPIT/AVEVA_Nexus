@@ -507,6 +507,225 @@ namespace AVEVA_Nexus.Integration
             });
         }
 
+        // ---- guard seam: databases, parking, saving, claims, events ---------------------------------------------
+        // API-based unless a member says PML. None of this could be run against a live E3D when it was written.
+
+        private static Db[] CurrentDbs()
+        {
+            return MDB.CurrentMDB.GetDBArray() ?? new Db[0];
+        }
+
+        private static string DbNameOf(DbElement element)
+        {
+            Db db = element.Db;
+            return db == null ? null : db.Name;
+        }
+
+        // UNVERIFIED live in E3D 3.1 (Task 1/13 spike)
+        public DbInfo[] ListDatabases()
+        {
+            return AvevaGate.Run(() => CurrentDbs().Select(db => new DbInfo
+            {
+                Name = db.Name,
+                Type = db.Type.ToString(),
+                Access = db.IsReadOnly ? "READ" : "WRITE",
+                IsReadOnly = db.IsReadOnly,
+                HasChanged = db.HasChangedThisSession
+            }).ToArray());
+        }
+
+        // UNVERIFIED live in E3D 3.1 (Task 1/13 spike)
+        public string DbOf(string reference)
+        {
+            return AvevaGate.Run(() =>
+            {
+                DbElement element = FindByRef(reference);
+                if (element == null) return null;
+                string name = DbNameOf(element);
+                if (string.IsNullOrEmpty(name))
+                    throw new NexusException("Cannot determine the database of " + reference, 500);
+                return name;
+            });
+        }
+
+        // UNVERIFIED live in E3D 3.1 (Task 1/13 spike)
+        public string CurrentDb()
+        {
+            return AvevaGate.Run(() =>
+            {
+                try
+                {
+                    DbElement current = CurrentElement.Element;
+                    return current == null || !current.IsValid ? null : DbNameOf(current);
+                }
+                catch (Exception)
+                {
+                    return null;
+                }
+            });
+        }
+
+        // PML route: the API has no verified way to move the current element to the WORLD.
+        // UNVERIFIED live in E3D 3.1 (Task 1/13 spike)
+        public void ParkAtWorld()
+        {
+            AvevaGate.Run(() =>
+            {
+                string message;
+                if (!RunGuarded(new[] { "/*" }, out message))
+                    throw new NexusException(WithMessage("Cannot move to the WORLD", message), 400);
+                return true;
+            });
+        }
+
+        private static Db RequireDb(string name)
+        {
+            Db db = CurrentDbs().FirstOrDefault(d => string.Equals(d.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (db == null) throw new NexusException("Database '" + name + "' not found in the current MDB", 404);
+            return db;
+        }
+
+        // UNVERIFIED live in E3D 3.1 (Task 1/13 spike)
+        public void SaveWork(string db)
+        {
+            AvevaGate.Run(() =>
+            {
+                Db target = RequireDb(db);
+                bool saved;
+                try { saved = MDB.CurrentMDB.SaveWork(new[] { target }, "Nexus"); }
+                catch (Exception ex)
+                {
+                    Logging.NexusLogger.Error(ex);
+                    throw new NexusException("Save failed: " + ex.Message, 400);
+                }
+                if (!saved)
+                {
+                    string errors = null;
+                    try { errors = Convert.ToString(MDB.CurrentMDB.RetrieveErrors()); } catch (Exception) { }
+                    throw new NexusException("Save failed" + (string.IsNullOrWhiteSpace(errors) ? "" : ": " + errors.Trim()), 400);
+                }
+                MDB.CurrentMDB.ReleaseAll();
+                return true;
+            });
+        }
+
+        // UNVERIFIED live in E3D 3.1 (Task 1/13 spike)
+        public void DiscardChanges(string db)
+        {
+            AvevaGate.Run(() =>
+            {
+                MDB.CurrentMDB.QuitWork(new[] { RequireDb(db) });
+                return true;
+            });
+        }
+
+        // PML route (Q CLAIMLIST): no API member lists this session's claims. The output format is unverified.
+        // UNVERIFIED live in E3D 3.1 (Task 1/13 spike)
+        public string[] ClaimedRefs()
+        {
+            return AvevaGate.Run(() =>
+            {
+                string message;
+                if (!RunGuarded(new[] { "var !!nexusClaims claimlist" }, out message))
+                    throw new NexusException(WithMessage("Cannot list claims", message), 400);
+                string[] refs = ac.Command.GetStringArrayFromPML("!!nexusClaims");
+                if (!ac.Command.CreateCommand("!!nexusClaims.delete()").RunInPdms()) ac.Command.OutputAndClearError();
+                return refs;
+            });
+        }
+
+        // MDB.CurrentUserChanges (creations, modifications, moves, member changes) filtered by database; null if
+        // the API fails (no invented fallback).
+        // UNVERIFIED live in E3D 3.1 (Task 1/13 spike)
+        public string[] ChangedElements(string db)
+        {
+            return AvevaGate.Run(() =>
+            {
+                try
+                {
+                    DbUserChanges changes = MDB.CurrentUserChanges;
+                    if (changes == null) return null;
+                    return ChangedElementsOf(changes)
+                        .Where(e => string.Equals(DbNameOf(e), db, StringComparison.OrdinalIgnoreCase))
+                        .Select(RefOf)
+                        .Distinct()
+                        .ToArray();
+                }
+                catch (Exception ex)
+                {
+                    Logging.NexusLogger.Error(ex);
+                    return null;
+                }
+            });
+        }
+
+        private static IEnumerable<DbElement> ChangedElementsOf(DbUserChanges changes)
+        {
+            return (changes.GetCreations() ?? new DbElement[0])
+                .Concat(changes.GetModified() ?? new DbElement[0])
+                .Concat(changes.GetMoved() ?? new DbElement[0])
+                .Concat(changes.GetMemberChanges() ?? new DbElement[0])
+                .Where(e => e != null && e.IsValid);
+        }
+
+        private static readonly object ListenerLock = new object();
+        private static Action<string, string> _onTouch;
+        private static Action _onMdbChanged;
+        private static bool _touchSubscribed, _mdbSubscribed;
+
+        // Subscribes once per process; later calls only replace the callback. The handlers run on the thread E3D
+        // raised the event on and read the element directly, NOT through AvevaGate: taking the gate there could
+        // deadlock a graphical session (the gate holder waits for the interface thread, which waits for the gate).
+        // UNVERIFIED live in E3D 3.1 (Task 1/13 spike)
+        public void SetTouchListener(Action<string, string> onTouch)
+        {
+            lock (ListenerLock)
+            {
+                _onTouch = onTouch;
+                if (_touchSubscribed) return;
+                _touchSubscribed = true;
+            }
+            DatabaseService.Claim += (sender, e) =>
+            {
+                try
+                {
+                    var callback = _onTouch;
+                    string db = callback == null || e.Element == null ? null : DbNameOf(e.Element);
+                    if (db != null) callback(db, "claim");
+                }
+                catch (Exception ex) { Logging.NexusLogger.Error(ex); }
+            };
+            DatabaseService.Changes += (sender, e) =>
+            {
+                try
+                {
+                    var callback = _onTouch;
+                    if (callback == null || e.ChangeList == null) return;
+                    foreach (string db in ChangedElementsOf(e.ChangeList).Select(DbNameOf).Where(n => n != null).Distinct())
+                        callback(db, "change");
+                }
+                catch (Exception ex) { Logging.NexusLogger.Error(ex); }
+            };
+        }
+
+        // UNVERIFIED live in E3D 3.1 (Task 1/13 spike)
+        public void SetMdbListener(Action onMdbChanged)
+        {
+            lock (ListenerLock)
+            {
+                _onMdbChanged = onMdbChanged;
+                if (_mdbSubscribed) return;
+                _mdbSubscribed = true;
+            }
+            EventHandler handler = (sender, e) =>
+            {
+                try { var callback = _onMdbChanged; if (callback != null) callback(); }
+                catch (Exception ex) { Logging.NexusLogger.Error(ex); }
+            };
+            DatabaseService.MDBOpened += handler;
+            DatabaseService.MDBClosed += handler;
+        }
+
         private void RequireVariable(string name)
         {
             if (!VariableExists(name))

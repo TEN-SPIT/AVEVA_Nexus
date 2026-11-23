@@ -29,6 +29,7 @@ namespace Nexus.Tests
             public string Type;
             public string Name;
             public Element Owner;
+            public string Db;   // name of the database the element lives in (inherited from its owner when not given)
             public readonly List<Element> Members = new List<Element>();
             public readonly Dictionary<string, object> Attributes =
                 new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
@@ -79,11 +80,19 @@ namespace Nexus.Tests
             return this;
         }
 
+        // Same, placing the element in database <db> (otherwise it lives where its owner lives).
+        public Element Add(Element owner, string type, string name, string db)
+        {
+            Element element = Add(owner, type, name, new object[0]);
+            element.Db = db;
+            return element;
+        }
+
         // attributes: name, value, name, value...
         public Element Add(Element owner, string type, string name = null, params object[] attributes)
         {
             if (Canonical(type) == null) throw new ArgumentException("type not defined in the fake: " + type);
-            var element = new Element { Dbref = "=1/" + _next++, Type = Canonical(type), Name = name, Owner = owner };
+            var element = new Element { Dbref = "=1/" + _next++, Type = Canonical(type), Name = name, Owner = owner, Db = owner.Db };
             for (int i = 0; i + 1 < attributes.Length; i += 2)
             {
                 element.Attributes[(string)attributes[i]] = attributes[i + 1];
@@ -92,6 +101,35 @@ namespace Nexus.Tests
             _byRef[element.Dbref] = element;
             return element;
         }
+
+        // ---- guard seam: state to set up and inspect --------------------------------------------------------------
+
+        readonly List<DbInfo> _dbs = new List<DbInfo>();
+        Action<string, string> _onTouch;
+        Action _onMdb;
+
+        public bool Parked { get; private set; }
+        public List<string> Saved { get; } = new List<string>();
+        public List<string> Discarded { get; } = new List<string>();
+        public List<string> Claimed { get; } = new List<string>();
+        public string CurrentDbName { get; set; }
+        // Dbrefs ChangedElements returns per database; a database without an entry gives null (no reliable way).
+        public Dictionary<string, string[]> Changed { get; } = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        // Runs at the start of RunScript, so a test can raise Touch while a script "executes".
+        public Action OnRun { get; set; }
+
+        public FakeProvider AddDb(string name, string type, string access = "MULTIWRITE")
+        {
+            _dbs.Add(new DbInfo
+            {
+                Name = name, Type = type, Access = access,
+                IsReadOnly = string.Equals(access, "READ", StringComparison.OrdinalIgnoreCase)
+            });
+            return this;
+        }
+
+        public void Touch(string db, string kind) { if (_onTouch != null) _onTouch(db, kind); }
+        public void ChangeMdb() { if (_onMdb != null) _onMdb(); }
 
         // ---- helpers mirroring AvevaProvider ------------------------------------------------------------------
 
@@ -279,6 +317,7 @@ namespace Nexus.Tests
 
         public RunResult RunScript(IList<ScriptUnit> units, IList<string> returnVariables)
         {
+            if (OnRun != null) OnRun();
             var result = new RunResult();
             foreach (ScriptUnit unit in units)
             {
@@ -320,5 +359,28 @@ namespace Nexus.Tests
             }
             return values;
         }
+
+        public DbInfo[] ListDatabases() { return _dbs.ToArray(); }
+
+        public string DbOf(string reference)
+        {
+            Element element = Find(reference);
+            return element == null ? null : element.Db;
+        }
+
+        public string CurrentDb() { return CurrentDbName; }
+        public void ParkAtWorld() { Parked = true; }
+        public void SaveWork(string db) { Saved.Add(db); }
+        public void DiscardChanges(string db) { Discarded.Add(db); }
+        public string[] ClaimedRefs() { return Claimed.ToArray(); }
+
+        public string[] ChangedElements(string db)
+        {
+            string[] refs;
+            return Changed.TryGetValue(db, out refs) ? refs : null;
+        }
+
+        public void SetTouchListener(Action<string, string> onTouch) { _onTouch = onTouch; }
+        public void SetMdbListener(Action onMdbChanged) { _onMdb = onMdbChanged; }
     }
 }
