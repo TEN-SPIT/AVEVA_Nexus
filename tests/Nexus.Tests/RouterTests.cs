@@ -173,11 +173,43 @@ namespace Nexus.Tests
                     new[] { "POST", "/api/Element/AttributeList" }, new[] { "POST", "/api/Element/Attribute" },
                     new[] { "GET", "/api/PML/Run" }, new[] { "GET", "/api/PML/Execute" },
                     new[] { "POST", "/api/PML/Variable/string/TXT" }, new[] { "GET", "/api/Batch" }, new[] { "GET", "/api/Work/Save" },
+                    new[] { "GET", "/api/Guard/Set" }, new[] { "GET", "/api/Guard/Mode" }, new[] { "GET", "/api/Guard/Panic" },
+                    new[] { "GET", "/api/Guard/Acknowledge" }, new[] { "GET", "/api/Guard/Discard" },
                 };
                 foreach (var c in cases)
                 {
                     Reply r = Call(m, c[0], c[1]);
                     Status(405, r, c[0] + " " + c[1]);
+                }
+            });
+
+            Program.Run("Router_Guard_routes_need_a_panel_session_and_work_with_one", () =>
+            {
+                string old = Environment.GetEnvironmentVariable(ReadOnlyMode.VariableName);
+                try
+                {
+                    Environment.SetEnvironmentVariable(ReadOnlyMode.VariableName, "0");
+                    var m = new FakeProvider().AddDb("PI/DESI/X", "DESI");
+                    var router = new Router(m);
+                    Func<bool, string, string, Reply> post = (panel, path, body) =>
+                    {
+                        try
+                        {
+                            object r = router.Route(new RouteContext { Method = "POST", Path = path, Body = body, PanelSession = panel });
+                            return new Reply { Status = 200, Response = r as ApiResponse };
+                        }
+                        catch (NexusException ex) { return new Reply { Status = ex.StatusCode, Error = ex.Message }; }
+                    };
+                    Status(401, post(false, "/api/Guard/Panic", "{}"), "panic without panel");
+                    Status(401, post(false, "/api/Guard/Set", "{\"db\":\"PI/DESI/X\",\"state\":\"write\"}"), "set without panel");
+                    Status(200, post(true, "/api/Guard/Set", "{\"db\":\"PI/DESI/X\",\"state\":\"write\"}"), "set with panel");
+                    Status(200, post(true, "/api/Guard/Panic", "{}"), "panic with panel");
+                    Status(404, post(true, "/api/Guard/Nope", "{}"), "unknown guard route");
+                }
+                finally
+                {
+                    Environment.SetEnvironmentVariable(ReadOnlyMode.VariableName, old);
+                    AVEVA_Nexus.Guard.GuardState.Current = new AVEVA_Nexus.Guard.GuardState();
                 }
             });
 
