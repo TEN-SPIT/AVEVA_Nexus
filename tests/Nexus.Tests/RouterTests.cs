@@ -246,19 +246,20 @@ namespace Nexus.Tests
                 Writable(() => Check.True(!Call(m, "GET", "/api/Session/Info").As<SessionInfo>().ReadOnly, "writable"));
             });
 
-            Program.Run("Session_Info_GuardLocked_is_true_only_while_violations_are_unacknowledged", () =>
+            Program.Run("Session_Info_GuardLocked_follows_read_only_and_claims_that_may_remain", () =>
             {
                 var m = Model();
                 RunWatch.Current.ResetForTests();
                 try
                 {
-                    Check.True(!Call(m, "GET", "/api/Session/Info").As<SessionInfo>().GuardLocked, "no violations");
+                    ReadOnlyMode.SetWritable(false);
+                    Check.True(!Call(m, "GET", "/api/Session/Info").As<SessionInfo>().GuardLocked, "nothing written");
                     var window = RunWatch.Current.Begin(new GuardState());
                     RunWatch.Current.OnTouch("PI/DESI/X", "write");
                     window.Dispose();
-                    Check.True(Call(m, "GET", "/api/Session/Info").As<SessionInfo>().GuardLocked, "violation pending");
+                    Check.True(Call(m, "GET", "/api/Session/Info").As<SessionInfo>().GuardLocked, "violation");
                     RunWatch.Current.Acknowledge();
-                    Check.True(!Call(m, "GET", "/api/Session/Info").As<SessionInfo>().GuardLocked, "acknowledged");
+                    Check.True(Call(m, "GET", "/api/Session/Info").As<SessionInfo>().GuardLocked, "still locked after Acknowledge");
                 }
                 finally { RunWatch.Current.ResetForTests(); ReadOnlyMode.SetWritable(false); }
             });

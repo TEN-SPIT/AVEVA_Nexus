@@ -34,8 +34,10 @@ def run_with_log(script: str, variables: list[str] | None = None) -> dict:
 
 
 def _read_only_from_the_start(url: str | None) -> bool:
-    """True only if Nexus says it is read-only WITHOUT a guard lock. After a guard violation Nexus is
-    read-only too, but that session may hold claims, so an unreadable or unclear answer means False."""
+    """True only if Nexus says it is read-only and `GuardLocked` is false. GuardLocked means "read-only
+    while claims may remain" (a writable run or a violation happened and no save released the claims
+    since; acknowledging, panic or a manual switch do not clear it). An unreadable or unclear answer
+    means False."""
     try:
         with nexus_client.override_url(url):
             info = nexus_client.call("GET", "/api/Session/Info")

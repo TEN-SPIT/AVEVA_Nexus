@@ -20,7 +20,7 @@ namespace AVEVA_Nexus.Services
         {
             SessionInfo info = _provider.GetSessionInfo();
             info.ReadOnly = ReadOnlyMode.IsOn;
-            info.GuardLocked = RunWatch.Current.Pending().Count > 0;
+            info.GuardLocked = ReadOnlyMode.IsOn && RunWatch.Current.ClaimsMayRemain;
             return info;
         }
     }
