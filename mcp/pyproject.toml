@@ -34,7 +34,6 @@ include = [
     "ops.py",
     "pml_dev.py",
     "server.py",
-    "write_guard.py",
     "rules/*.json",
 ]
 

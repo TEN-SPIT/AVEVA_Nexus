@@ -1,6 +1,6 @@
 """Static markdown served as MCP resources (nexus://guide/pml and nexus://guide/safety).
 
-Everything here is backed by the README, the tool docstrings or the write guard. Anything that
+Everything here is backed by the README, the tool docstrings or the rules in Nexus. Anything that
 comes from general PML/E3D knowledge and was not checked against this server is marked
 "(unverified)".
 """
@@ -57,36 +57,33 @@ ORI Z IS D                  -- e.g. a bottom head pointing down
 ADD /MCP-EQUI              -- add to the 3D view
 REMOVE /MCP-EQUI           -- remove from the 3D view
 ```
-Create things only inside a database listed in `write_dbs` for the MDB; see `nexus://guide/safety`.
+Create things only in a database the person has opened for writing in the Nexus panel; see `nexus://guide/safety`.
 """
 
-SAFETY_GUIDE = """\
-# Write safety rules of the Nexus MCP
+SAFETY_GUIDE = """# Write safety rules of the Nexus MCP
 
-1. **Read-only by default.** Nexus starts read-only and blocks `run_pml`, `pml_eval` and
-   `call_pml_function`. Writing needs `start_e3d(writable=true)` AND the project listed in
-   `NEXUS_WRITABLE_PROJECTS`. Never ask for it on a production project without the user's say-so.
-2. **Allowed databases.** `write_dbs` (glob patterns on database names) is set per MDB in
-   `projects.json`. With none configured nothing can be written.
-3. **Saving.** `save_work(db)` is the only way to commit: it runs `SAVEWORK <db>` for ONE allowed
-   database, then `UNCLAIM ALL`. Changes in other databases stay unsaved and vanish when the session
-   stops. Tell the user which database you save and why, before calling it.
-4. **Refused constructs in a writable run** (`run_pml`, `pml_eval`, `call_pml_function`, `save_pml`
-   content): `SAVEWORK` and abbreviations (`sav...`) where a statement can start; `$M` macros;
-   `$!x` / `$!!x` used as a command; file I/O (`object FILE`, `.open(`, `.writefile(`...);
-   `ALPHA LOG`; `PML REHASH ALL`.
-5. **Element references.** A script naming an element (`=123/45` or `/NAME`) in a database that is
-   not allowed is refused; more than 60 distinct elements is refused (split it). Databases in
-   `read_dbs` (catalogue, specs) may be named as values (`PSPEC /A150`, `SPREF ...`, `Q ... OF`)
-   but never after `CE`, `INCLUDE`, `REORDER`, `CLAIM`, `EXTRACT` or in an assignment
-   (`!x = /SPEC`), and `save_work` never saves them. If the current
-   element ends up in a non-writable database it is moved back to WORLD.
-6. **Claims.** Edited elements stay claimed by the session until `save_work`. `stop_e3d` refuses
+The rules live in **Nexus** (the add-in inside E3D), not in this MCP. The MCP only forwards your
+requests; when Nexus refuses one, you get its message unchanged. Read it, it says what to do.
+
+1. **Permissions are granted by the person, in the Nexus panel.** There is nothing to configure in
+   the MCP. The person chooses, per session and per database, what may be written. Never ask for a
+   database to be opened on a production project without their say-so, and do not try to get
+   around a refusal.
+2. **Read-only by default.** Nexus starts read-only. A writable session needs
+   `start_e3d(writable=true)` AND the project listed in `NEXUS_WRITABLE_PROJECTS`.
+3. **Saving.** `save_work(db)` is the only way to commit: Nexus saves ONE database and releases the
+   claims. Changes in other databases stay unsaved and vanish when the session stops. Tell the user
+   which database you save and why, before calling it.
+4. **Scripts.** `run_pml`, `pml_eval`, `call_pml_function` and the content of `save_pml` are checked
+   by Nexus before they run (for example `SAVEWORK`, macros, command expansion, file I/O and
+   references to databases that are not open for writing are refused). `run_pml` returns the real
+   E3D messages in `Log`, plus `Warnings` and `Violations` when Nexus reports any.
+5. **Claims.** Edited elements stay claimed by the session until `save_work`. `stop_e3d` refuses
    while claims are pending unless `force=true` (only with the user's explicit say-so).
-7. **Credentials.** Never ask for or pass a password; `start_e3d` takes it from the credential
+6. **Credentials.** Never ask for or pass a password; `start_e3d` takes it from the credential
    store or a dialog on the user's screen.
-8. **Sandbox.** `save_pml` only accepts files named `mcp...` defining a single `mcp...` thing.
+7. **Sandbox.** `save_pml` only accepts files named `mcp...` defining a single `mcp...` thing.
 
-Recommended flow for a change: plan, run_pml in an allowed DB, verify with `element_tree` /
-`get_attributes`, show the user, and only then `save_work`.
+Recommended flow for a change: plan, run_pml, verify with `element_tree` / `get_attributes`, show
+the user, and only then `save_work`.
 """
