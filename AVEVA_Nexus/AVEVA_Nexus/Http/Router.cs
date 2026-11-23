@@ -17,6 +17,7 @@ namespace AVEVA_Nexus.Http
         private readonly PmlController _pml;
         private readonly ElementController _element;
         private readonly SessionController _session;
+        private readonly SandboxController _sandbox = new SandboxController();
 
         // Production path (SimpleHttpServer): each controller builds its services from Providers.Create(), as before.
         public Router()
@@ -146,6 +147,25 @@ namespace AVEVA_Nexus.Http
             {
                 RequireMethod(context, "GET");
                 return _session.Info();
+            }
+
+            if (segments[1].Equals("Sandbox", StringComparison.OrdinalIgnoreCase) && segments.Length >= 3)
+            {
+                if (segments[2].Equals("Save", StringComparison.OrdinalIgnoreCase))
+                {
+                    RequireMethod(context, "POST");
+                    return _sandbox.Save(context.Body);
+                }
+                if (segments[2].Equals("Delete", StringComparison.OrdinalIgnoreCase))
+                {
+                    RequireMethod(context, "POST");
+                    return _sandbox.Delete(context.Body);
+                }
+                if (segments[2].Equals("List", StringComparison.OrdinalIgnoreCase))
+                {
+                    RequireMethod(context, "GET");
+                    return _sandbox.List();
+                }
             }
 
             throw new NexusException(
