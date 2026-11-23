@@ -12,9 +12,29 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 NOT_CAPTURED = "(not captured: this Nexus returned no log)"
 
+NO_GUARD = "This Nexus has no write guard (old DLL): update the Nexus DLL before running PML or saving."
+
+_GUARD_OK: set[str] = set()   # base URLs already seen with a guard (only a POSITIVE answer is cached)
+
+
+def _ensure_guard() -> None:
+    """Refuse to forward PML or saves to a Nexus without the write guard. The guard shows itself by the
+    `GuardLocked` key of GET /api/Session/Info. Checked once per Nexus URL; a failed check is not cached."""
+    url = nexus_client.base_url()
+    if url in _GUARD_OK:
+        return
+    info = nexus_client.call("GET", "/api/Session/Info")
+    if not isinstance(info, dict) or "GuardLocked" not in info:
+        raise ToolError(NO_GUARD)
+    _GUARD_OK.add(url)
+
+
+ensure_guard = _ensure_guard   # the tests replace this name; the real check stays in _ensure_guard
+
 
 def run_with_log(script: str, variables: list[str] | None = None) -> dict:
     """Run a PML script through Nexus and return {Ok, Errors, Values, Log} (+ Warnings, Violations when Nexus sends them)."""
+    ensure_guard()
     body = {"script": script, "log": True}
     if variables is not None:
         body["return"] = variables
@@ -76,16 +96,20 @@ def claims_pending(port: int | None = None) -> list[str] | None:
 
 
 def save_work(db: str) -> dict:
+    ensure_guard()
     return nexus_client.call("POST", "/api/Work/Save", body={"db": db})
 
 
 def save(kind: str, name: str, content: str) -> dict:
+    ensure_guard()
     return nexus_client.call("POST", "/api/Sandbox/Save", body={"kind": kind, "name": name, "content": content})
 
 
 def delete(kind: str, name: str) -> dict:
+    ensure_guard()
     return nexus_client.call("POST", "/api/Sandbox/Delete", body={"kind": kind, "name": name})
 
 
 def listing() -> dict:
+    ensure_guard()
     return nexus_client.call("GET", "/api/Sandbox/List")
