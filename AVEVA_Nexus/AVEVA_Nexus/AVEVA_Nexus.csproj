@@ -134,6 +134,8 @@
     <Compile Include="Query\Paging.cs" />
     <Compile Include="Scripts\PmlGuard.cs" />
     <Compile Include="Scripts\PmlScan.cs" />
+    <Compile Include="Services\SandboxService.cs" />
+    <Compile Include="Controllers\SandboxController.cs" />
     <Compile Include="Scripts\ScriptSplitter.cs" />
     <Compile Include="Http\SimpleHttpServer.cs" />
     <Compile Include="Services\ElementService.cs" />
