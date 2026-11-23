@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -88,6 +88,7 @@ code, .mono { font-family: Consolas, "Courier New", monospace; font-size: 12px; 
   <button id="btn-panic" class="panic" type="button"></button>
 </header>
 <div id="bar-stale" class="bar stale hidden"></div>
+<div id="bar-render" class="bar msg hidden"></div>
 <div id="bar-msg" class="bar msg hidden"><span id="msg-text"></span><button id="msg-close" type="button">x</button></div>
 <nav class="tabs" role="tablist">
   <button id="tab-permisos" role="tab" aria-selected="true" aria-controls="panel-permisos" type="button"></button>
@@ -130,17 +131,19 @@ const T = {
   acked: 'reconocida',
   activity: 'Actividad reciente', noActivity: 'Sin actividad.',
   colTime: 'Hora', colTool: 'Herramienta', colStatus: 'Estado', colDetail: 'Detalle', colDb: 'DB', colKind: 'Tipo',
-  loading: 'Cargando...', requestFailed: 'Peticion fallida', badResponse: 'Respuesta no valida'
+  loading: 'Cargando...', timeout: 'Tiempo de espera agotado', renderFailed: 'Error al dibujar el panel (los datos llegaron bien; ver consola del navegador).', more: 'mas (no mostradas)', requestFailed: 'Peticion fallida', badResponse: 'Respuesta no valida'
 };
 
 const STATE_URL = '/api/Monitor/State';
 const POLL_MS = 2000;
+const FETCH_TIMEOUT_MS = 5000; // a hung request aborts after this, so polling recovers
+const MAX_ROWS = 200;          // newest rows rendered per list in the Actividad tab
 const TABS = ['permisos', 'cambios', 'sesiones', 'actividad'];
-let data = null, offline = false, lastRaw = '', activeTab = 'permisos', confirmDb = null, busy = false;
+let data = null, offline = false, renderBroken = false, lastRaw = '', activeTab = 'permisos', confirmDb = null, busy = false;
 
 const $ = (id) => document.getElementById(id);
 
-// Safe DOM builder: every string goes in through textContent, never innerHTML.
+// Safe DOM builder: every string goes in through textContent, never HTML parsing.
 function h(tag, attrs, kids) {
   const e = document.createElement(tag);
   if (attrs) for (const k of Object.keys(attrs)) {
@@ -164,14 +167,27 @@ function time(utc) {
 function showMsg(text) { $('msg-text').textContent = text; $('bar-msg').classList.remove('hidden'); clearTimeout(showMsg.t); showMsg.t = setTimeout(hideMsg, 8000); }
 function hideMsg() { $('bar-msg').classList.add('hidden'); }
 
+// fetch + read the whole body under one AbortController timeout. Throws on network error or timeout.
+async function request(url, opts) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const r = await fetch(url, Object.assign({ credentials: 'same-origin', signal: ctl.signal }, opts));
+    const text = await r.text();
+    return { status: r.status, text: text };
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new Error(T.timeout);
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+
 async function api(path, body) {
   try {
-    const r = await fetch(path, {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {})
+    const r = await request(path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {})
     });
     let j = null;
-    try { j = await r.json(); } catch (e) { j = null; }
+    try { j = JSON.parse(r.text); } catch (e) { j = null; }
     if (!j) { showMsg(T.badResponse + ' (' + r.status + ')'); return null; }
     if (!j.Success) { showMsg(j.Error || T.requestFailed); return null; }
     return j;
@@ -186,28 +202,41 @@ async function poll() {
   if (busy) return;
   busy = true;
   try {
-    const r = await fetch(STATE_URL, { credentials: 'same-origin', cache: 'no-store' });
-    const text = await r.text();
     let j = null;
-    try { j = JSON.parse(text); } catch (e) { j = null; }
+    try {
+      const r = await request(STATE_URL, { cache: 'no-store' });
+      try { j = JSON.parse(r.text); } catch (e) { j = null; }
+    } catch (e) {
+      // network error or timeout: only this counts as offline
+      offline = true;
+      safeRender(data == null);
+      return;
+    }
     if (j && j.Success && j.Data) {
       offline = false;
       const d = j.Data;
       const key = JSON.stringify(Object.assign({}, d, { serverTimeUtc: 0 }));
-      if (key !== lastRaw || data == null) { lastRaw = key; data = d; render(); }
-      else { data = d; }
-      renderBars();
+      const changed = key !== lastRaw || data == null;
+      data = d;
+      if (changed) { if (safeRender(true)) lastRaw = key; }
+      else safeRender(false);
     } else {
       offline = true;
       if (j && j.Error) showMsg(j.Error);
-      renderBars();
-      if (data == null) render();
+      safeRender(data == null);
     }
-  } catch (e) {
-    offline = true;
-    renderBars();
-    if (data == null) render();
   } finally { busy = false; }
+}
+
+// Renders when asked; a render exception sets the render-error banner, never the offline one.
+function safeRender(doRender) {
+  let ok = true;
+  if (doRender) {
+    try { render(); renderBroken = false; }
+    catch (e) { renderBroken = true; ok = false; if (window.console) console.error(e); }
+  }
+  renderBars();
+  return ok;
 }
 
 function renderBars() {
@@ -215,6 +244,9 @@ function renderBars() {
   const bar = $('bar-stale');
   bar.textContent = offline ? T.offline : T.stale;
   bar.classList.toggle('hidden', !stale);
+  const rb = $('bar-render');
+  rb.textContent = T.renderFailed;
+  rb.classList.toggle('hidden', !renderBroken);
 }
 
 function setTab(name) {
@@ -223,6 +255,7 @@ function setTab(name) {
     $('tab-' + t).setAttribute('aria-selected', t === name ? 'true' : 'false');
     $('panel-' + t).classList.toggle('active', t === name);
   });
+  safeRender(true);
 }
 
 function stateBadge(s) {
@@ -325,11 +358,12 @@ function renderSesiones(d) {
 
 function renderActividad(d) {
   const root = $('panel-actividad'); clear(root);
-  const viol = arr(d.violations).slice().sort((a, b) => String(b.Utc).localeCompare(String(a.Utc)));
-  const pendingViol = viol.filter((v) => !v.Acknowledged);
-  const head = h('h2', { class: 'sub', text: T.violations + ' (' + viol.length + ')' });
+  const violAll = arr(d.violations).slice().sort((a, b) => String(b.Utc).localeCompare(String(a.Utc)));
+  const viol = violAll.slice(0, MAX_ROWS);
+  const pendingViol = violAll.filter((v) => !v.Acknowledged);
+  const head = h('h2', { class: 'sub', text: T.violations + ' (' + violAll.length + ')' });
   root.appendChild(head);
-  if (!viol.length) root.appendChild(h('div', { class: 'empty', text: T.noViolations }));
+  if (!violAll.length) root.appendChild(h('div', { class: 'empty', text: T.noViolations }));
   else {
     root.appendChild(h('div', { style: 'margin-bottom:6px' }, [
       h('button', { type: 'button', text: T.acknowledge, disabled: !pendingViol.length, onclick: () => act('/api/Guard/Acknowledge', {}) })
@@ -341,10 +375,10 @@ function renderActividad(d) {
         actions = h('span', { class: 'inline-confirm' }, [
           h('span', { text: T.discardAsk + ' ' + v.Db + '?' }),
           h('button', { type: 'button', class: 'panic', text: T.yes, onclick: async () => { confirmDb = null; await act('/api/Guard/Discard', { db: v.Db }); } }),
-          h('button', { type: 'button', text: T.no, onclick: () => { confirmDb = null; render(); } })
+          h('button', { type: 'button', text: T.no, onclick: () => { confirmDb = null; safeRender(true); } })
         ]);
       } else {
-        actions = h('button', { type: 'button', text: T.discard, onclick: () => { confirmDb = v.Db; render(); } });
+        actions = h('button', { type: 'button', text: T.discard, onclick: () => { confirmDb = v.Db; safeRender(true); } });
       }
       tb.appendChild(h('tr', { class: 'violation' + (v.Acknowledged ? ' ack' : '') }, [
         h('td', { text: time(v.Utc) }), h('td', { text: v.Db }), h('td', { text: v.Kind }),
@@ -354,10 +388,12 @@ function renderActividad(d) {
     root.appendChild(h('table', null, [
       h('thead', null, [h('tr', null, [T.colTime, T.colDb, T.colKind, T.colDetail, ''].map((x) => h('th', { text: x })))]), tb
     ]));
+    if (violAll.length > viol.length) root.appendChild(h('div', { class: 'muted', text: (violAll.length - viol.length) + ' ' + T.more }));
   }
-  const acts = arr(d.activity).slice().sort((a, b) => String(b.Utc).localeCompare(String(a.Utc)));
-  root.appendChild(h('h2', { class: 'sub', text: T.activity + ' (' + acts.length + ')' }));
-  if (!acts.length) { root.appendChild(h('div', { class: 'empty', text: T.noActivity })); return; }
+  const actsAll = arr(d.activity).slice().sort((a, b) => String(b.Utc).localeCompare(String(a.Utc)));
+  const acts = actsAll.slice(0, MAX_ROWS);
+  root.appendChild(h('h2', { class: 'sub', text: T.activity + ' (' + actsAll.length + ')' }));
+  if (!actsAll.length) { root.appendChild(h('div', { class: 'empty', text: T.noActivity })); return; }
   const tb = h('tbody');
   acts.forEach((a) => {
     const detail = [a.Detail, a.ScriptHead].filter(Boolean).join(' | ');
@@ -369,6 +405,7 @@ function renderActividad(d) {
   root.appendChild(h('table', null, [
     h('thead', null, [h('tr', null, [T.colTime, T.colTool, T.mdb, T.colStatus, T.colDetail].map((x) => h('th', { text: x })))]), tb
   ]));
+  if (actsAll.length > acts.length) root.appendChild(h('div', { class: 'muted', text: (actsAll.length - acts.length) + ' ' + T.more }));
 }
 
 function render() {
@@ -383,10 +420,15 @@ function render() {
   const ta = $('tab-actividad');
   ta.textContent = T.tabActividad + ' (' + arr(d.activity).length + ')';
   if (nViol) ta.appendChild(h('span', { class: 'alert', text: ' !' + nViol }));
-  renderPermisos(dbs);
-  renderCambios(dbs, arr(d.claims));
-  renderSesiones(d);
-  renderActividad(d);
+  // Only the visible tab is rebuilt; its scroll position (page and pane) is restored afterwards.
+  const pane = $('panel-' + activeTab);
+  const top = pane.scrollTop, wy = window.scrollY;
+  if (activeTab === 'permisos') renderPermisos(dbs);
+  else if (activeTab === 'cambios') renderCambios(dbs, arr(d.claims));
+  else if (activeTab === 'sesiones') renderSesiones(d);
+  else renderActividad(d);
+  pane.scrollTop = top;
+  window.scrollTo(window.scrollX, wy);
 }
 
 TABS.forEach((t) => $('tab-' + t).addEventListener('click', () => setTab(t)));
@@ -394,7 +436,7 @@ $('msg-close').addEventListener('click', hideMsg);
 $('msg-close').title = T.close;
 $('btn-panic').addEventListener('click', () => act('/api/Guard/Panic', {}));
 $('btn-mode').addEventListener('click', () => act('/api/Guard/Mode', { writable: !(data && data.mode === 'edit') }));
-render();
+safeRender(true);
 poll();
 setInterval(poll, POLL_MS);
 })();

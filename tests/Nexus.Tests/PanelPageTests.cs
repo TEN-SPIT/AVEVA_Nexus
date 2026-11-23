@@ -30,15 +30,22 @@ namespace Nexus.Tests
                 Check.True(!html.Contains("window.confirm(") && !Regex.IsMatch(html, @"(^|[^.\w])(confirm|alert)\("), "no confirm/alert");
             });
 
-            Program.Run("Panel_inserts_data_only_through_textContent_or_the_escape_helper", () =>
+            Program.Run("Panel_has_no_HTML_or_code_injection_sinks_and_uses_textContent", () =>
             {
                 string html = PanelPage.Html();
                 Check.True(html.Contains("textContent"), "uses textContent");
-                foreach (Match m in Regex.Matches(html, @"innerHTML\s*=\s*([^;\r\n]*)"))
-                {
-                    string rhs = m.Groups[1].Value.Trim();
-                    Check.True(rhs == "''" || rhs == "\"\"" || rhs.Contains("esc("), "innerHTML only empty or escaped: " + rhs);
-                }
+                Check.True(!Regex.IsMatch(html, @"innerHTML"), "no innerHTML at all");
+                foreach (string sink in new[] { "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function" })
+                    Check.True(!html.Contains(sink), "no " + sink);
+            });
+
+            Program.Run("Panel_bounds_requests_with_an_abort_timeout_and_caps_rendered_rows", () =>
+            {
+                string html = PanelPage.Html();
+                Check.True(Regex.IsMatch(html, @"const FETCH_TIMEOUT_MS = [0-9]+"), "timeout constant");
+                Check.True(html.Contains("new AbortController()") && html.Contains("signal: ctl.signal"), "abort controller used");
+                Check.True(Regex.IsMatch(html, @"const MAX_ROWS = [0-9]+"), "row cap constant");
+                Check.True(html.Contains("renderFailed:"), "distinct render-error text");
             });
 
             Program.Run("Panel_keeps_UI_text_in_one_string_table", () =>
