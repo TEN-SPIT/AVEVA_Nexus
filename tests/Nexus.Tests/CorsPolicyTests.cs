@@ -31,6 +31,18 @@ namespace Nexus.Tests
                 Check.True(!CorsPolicy.SendCorsHeaders(null), "null token");
                 Check.True(!CorsPolicy.SendCorsHeaders(""), "empty token");
             });
+
+            Program.Run("CorsPolicy_same_origin_panel_request", () =>
+            {
+                Check.True(CorsPolicy.IsSameOriginPanelRequest("http://localhost:5001", "localhost:5001", "/panel", 5001), "panel");
+                Check.True(CorsPolicy.IsSameOriginPanelRequest("http://127.0.0.1:5001", "127.0.0.1:5001", "/api/Guard/Set", 5001), "guard ip");
+                Check.True(CorsPolicy.IsSameOriginPanelRequest("http://localhost:5001", "localhost:5001", "/api/Monitor/State", 5001), "monitor");
+                Check.True(!CorsPolicy.IsSameOriginPanelRequest("http://evil.com", "localhost:5001", "/panel", 5001), "evil origin");
+                Check.True(!CorsPolicy.IsSameOriginPanelRequest("http://localhost:5001", "localhost.evil.com:5001", "/panel", 5001), "evil host");
+                Check.True(!CorsPolicy.IsSameOriginPanelRequest("http://localhost:5001", "localhost:5001", "/api/Element/Get", 5001), "other path");
+                Check.True(!CorsPolicy.IsSameOriginPanelRequest("http://localhost:5002", "localhost:5001", "/panel", 5001), "origin port");
+                Check.True(!CorsPolicy.IsSameOriginPanelRequest(null, "localhost:5001", "/panel", 5001), "no origin");
+            });
         }
     }
 }

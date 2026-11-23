@@ -11,5 +11,8 @@ namespace AVEVA_Nexus.Http
         public NameValueCollection Query { get; set; }
 
         public string Body { get; set; } = string.Empty;
+
+        // True when the request carried a valid panel cookie (the local panel, not an MCP client).
+        public bool PanelSession { get; set; }
     }
 }

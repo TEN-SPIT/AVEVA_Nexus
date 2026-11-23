@@ -23,6 +23,10 @@ namespace AVEVA_Nexus.Http
         private static string Token =>
             Environment.GetEnvironmentVariable("NEXUS_TOKEN");
 
+        // Authentication of the local panel (nonce -> cookie). A new process starts a new instance, which
+        // invalidates every cookie issued before.
+        public static readonly PanelAuth Panel = new PanelAuth();
+
         // Requests processed at once (they queue on AvevaGate anyway); above it the answer is 429.
         public const int MaxInFlight = 16;
         private static readonly RequestGuards.InFlightLimiter InFlight = new RequestGuards.InFlightLimiter(MaxInFlight);
@@ -125,7 +129,13 @@ namespace AVEVA_Nexus.Http
                 // X-Nexus-Token header) talk to the gateway, but only when a token protects it. Without a
                 // token, a request that declares a browser Origin is refused (see CorsPolicy).
                 string token = Token;
-                if (!CorsPolicy.IsOriginAllowed(token, context.Request.Headers["Origin"]))
+                string origin = context.Request.Headers["Origin"];
+                string host = context.Request.Headers["Host"];
+                int port = RequestGuards.PortOfPrefix(Prefix);
+                string cookie = PanelAuth.CookieFromHeader(context.Request.Headers["Cookie"]);
+                bool validCookie = Panel.IsValidCookie(cookie);
+                if (!CorsPolicy.IsOriginAllowed(token, origin)
+                    && !CorsPolicy.IsSameOriginPanelRequest(origin, host, path, port, validCookie))
                 {
                     await WriteResponse(context, 403, new ApiResponse
                     {
@@ -149,9 +159,52 @@ namespace AVEVA_Nexus.Http
                     return;
                 }
 
+                // Panel routes (/panel, /api/Guard/*, /api/Monitor/*, and /api/Work/Save with a cookie): Host check,
+                // nonce redemption and cookie check, all decided by PanelPolicy.
+                string nonce = RequestGuards.ParseQuery(context.Request.RawUrl)["nonce"];
+                var decision = PanelPolicy.Decide(context.Request.HttpMethod, path, host, port,
+                    !string.IsNullOrEmpty(nonce), validCookie, origin, context.Request.Headers["Sec-Fetch-Site"]);
+                if (decision == PanelDecision.NotFound)
+                {
+                    await WriteResponse(context, 404, new ApiResponse { Success = false, Error = "Not found" });
+                    return;
+                }
+                if (decision == PanelDecision.Forbidden)
+                {
+                    await WriteResponse(context, 403, new ApiResponse { Success = false, Error = "Forbidden host" });
+                    return;
+                }
+                if (decision == PanelDecision.Unauthorized)
+                {
+                    await WriteResponse(context, 401, new ApiResponse { Success = false, Error = "Unauthorized" });
+                    return;
+                }
+                if (decision == PanelDecision.RedeemNonce)
+                {
+                    string session = Panel.RedeemNonce(nonce, DateTime.UtcNow);
+                    if (session == null)
+                    {
+                        await WriteResponse(context, 401, new ApiResponse { Success = false, Error = "Unauthorized" });
+                        return;
+                    }
+                    context.Response.StatusCode = 302;
+                    context.Response.RedirectLocation = "/panel";
+                    context.Response.Headers.Add("Set-Cookie", PanelAuth.SetCookieHeader(session));
+                    context.Response.Close();
+                    return;
+                }
+                bool panelSession = decision == PanelDecision.Allowed;
+                if (panelSession && PanelPolicy.IsPanelPage(path))
+                {
+                    // The page itself is served by a later task.
+                    await WriteResponse(context, 404, new ApiResponse { Success = false, Error = "Panel page not available" });
+                    return;
+                }
+
                 bool isHealth = path.TrimEnd('/').Equals("/api/Health", StringComparison.OrdinalIgnoreCase);
 
-                if (!isHealth && !string.IsNullOrEmpty(token)
+                bool skipToken = panelSession && PanelPolicy.SkipsToken(path);
+                if (!isHealth && !skipToken && !string.IsNullOrEmpty(token)
                     && !RequestGuards.TokenMatches(token, context.Request.Headers["X-Nexus-Token"]))
                 {
                     await WriteResponse(context, 401, new ApiResponse
@@ -180,7 +233,7 @@ namespace AVEVA_Nexus.Http
                 }
                 try
                 {
-                    await Dispatch(context, path);
+                    await Dispatch(context, path, panelSession);
                 }
                 finally
                 {
@@ -215,7 +268,7 @@ namespace AVEVA_Nexus.Http
             }
         }
 
-        private async Task Dispatch(HttpListenerContext context, string path)
+        private async Task Dispatch(HttpListenerContext context, string path, bool panelSession)
         {
             NexusLogger.Info(
                 $"{context.Request.HttpMethod} {path}");
@@ -230,6 +283,7 @@ namespace AVEVA_Nexus.Http
                 Path = context.Request.Url.AbsolutePath,
                 Query = RequestGuards.ParseQuery(context.Request.RawUrl),
                 Body = body,
+                PanelSession = panelSession,
             };
 
             var result = router.Route(routeContext);
