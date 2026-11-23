@@ -11,7 +11,11 @@ The hard rule is how things get SAVED, not what the model types:
 Two best-effort checks sit on top, to catch mistakes early (they cannot see through variables or
 computed names, which is why the commit gate above is the real barrier):
 - before a script runs, every explicit reference in it (`=123/45`, `/NAME`) is resolved, and the
-  script is refused if one belongs to a database that is not allowed;
+  script is refused if one belongs to a database that is not allowed. References into databases
+  listed in `read_dbs` (e.g. the catalogue and specs, needed for `PSPEC /A150` or `SPREF ...`) are
+  accepted as values, but never as the target of `CE`, `INCLUDE`, `REORDER`, `CLAIM`, `EXTRACT` or
+  a PML assignment (`!x = /SPEC`), which would let the script edit them; `save_work` never saves a
+  `read_dbs` database;
 - after it runs, if the current element was left in a database that is not allowed it is moved
   back to WORLD, so the next call cannot edit it by accident.
 """
@@ -41,12 +45,32 @@ def session_info() -> dict:
     return nexus_client.call("GET", "/api/Session/Info")
 
 
-def write_patterns(info: dict) -> list[str]:
-    """Allowed database patterns for the MDB of the running session (empty if none are configured)."""
+def _patterns(info: dict, key: str) -> list[str]:
     for cfg in e3d_launcher._load_projects().values():
         if cfg.get("project") == info.get("Project") and cfg.get("mdb", "").lstrip("/") == info.get("Mdb"):
-            return list(cfg.get("write_dbs", []))
+            return list(cfg.get(key, []))
     return []
+
+
+def write_patterns(info: dict) -> list[str]:
+    """Allowed database patterns for the MDB of the running session (empty if none are configured)."""
+    return _patterns(info, "write_dbs")
+
+
+def read_patterns(info: dict) -> list[str]:
+    """Databases a script may refer to as values (catalogue, specs) but never edit or save."""
+    return _patterns(info, "read_dbs")
+
+
+# Commands that make an element current or editable, and PML assignment (a DBREF handle can be edited).
+_EDITING_USE = r"(?:\b(?:CE|INCLUDE|INCL|REORDER|CLAIM|EXTRACT)\s+|(?<![=!<>])=\s*)"
+
+
+def used_for_editing(script: str, token: str) -> bool:
+    """True if `token` appears where the script could navigate to it or get an editable handle on it."""
+    # A following "/..." still counts: `references` cuts /SPEC/ITEM down to /SPEC (fail closed).
+    pattern = _EDITING_USE + re.escape(token) + r"(?![\w.\-])"
+    return re.search(pattern, script, re.IGNORECASE) is not None
 
 
 def has_save_command(script: str) -> bool:
@@ -125,7 +149,19 @@ def _guarded_writable_run(info: dict, script: str, variables: list[str] | None) 
             f"The script refers to {len(tokens)} distinct elements (max {_MAX_REFERENCES} can be checked). "
             "Split it into several smaller run_pml calls."
         )
-    offenders = {t: db for t, db in _databases_of(tokens).items() if not is_allowed(db, patterns)}
+    readable = read_patterns(info)
+    offenders = {}
+    for token, db in _databases_of(tokens).items():
+        if is_allowed(db, readable):  # checked first: read_dbs wins over an overlapping write pattern
+            if used_for_editing(script, token):
+                raise ToolError(
+                    f"Refused: {token} (database {db}) is read-only for the MCP: it can be used as a value "
+                    "(e.g. SPREF, PSPEC, CATREF, Q ... OF) but not navigated to (CE), included, reordered, "
+                    "claimed or assigned to a variable."
+                )
+            continue
+        if not is_allowed(db, patterns):
+            offenders[token] = db
     if offenders:
         listing = ", ".join(f"{token} (database {db})" for token, db in offenders.items())
         raise ToolError(f"Refused: the script refers to elements outside the writable databases: {listing}. Allowed: {', '.join(patterns)}.")
@@ -176,7 +212,8 @@ def save_work(db: str) -> dict:
     patterns = _require_writable(info)
     if not _DB_NAME.fullmatch(db):
         raise ToolError("Invalid database name.")
-    if not is_allowed(db, patterns):
+    if not is_allowed(db, patterns) or is_allowed(db, read_patterns(info)):
+        # read_dbs wins over write_dbs: a database listed as read-only is never saved, even by mistake.
         raise ToolError(f"Database '{db}' is not writable through the MCP. Allowed: {', '.join(patterns)}.")
     with audit.entry("save_work", project=info.get("Project"), mdb=info.get("Mdb"), script=f"SAVEWORK {db}"):
         return _save_work(db)

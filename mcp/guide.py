@@ -76,7 +76,10 @@ SAFETY_GUIDE = """\
    `$!x` / `$!!x` used as a command; file I/O (`object FILE`, `.open(`, `.writefile(`...);
    `ALPHA LOG`; `PML REHASH ALL`.
 5. **Element references.** A script naming an element (`=123/45` or `/NAME`) in a database that is
-   not allowed is refused; more than 60 distinct elements is refused (split it). If the current
+   not allowed is refused; more than 60 distinct elements is refused (split it). Databases in
+   `read_dbs` (catalogue, specs) may be named as values (`PSPEC /A150`, `SPREF ...`, `Q ... OF`)
+   but never after `CE`, `INCLUDE`, `REORDER`, `CLAIM`, `EXTRACT` or in an assignment
+   (`!x = /SPEC`), and `save_work` never saves them. If the current
    element ends up in a non-writable database it is moved back to WORLD.
 6. **Claims.** Edited elements stay claimed by the session until `save_work`. `stop_e3d` refuses
    while claims are pending unless `force=true` (only with the user's explicit say-so).

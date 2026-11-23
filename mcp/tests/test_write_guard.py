@@ -137,6 +137,81 @@ def test_script_on_allowed_and_not_yet_existing_elements_runs(world):
     assert any("NEW ZONE /NEW-ZONE" in run for run in world["runs"])
 
 
+CATALOGUE = "CATADMIN/PROJECT_SPECIFICATION"
+
+
+@pytest.fixture
+def with_catalogue(world, tmp_path):
+    """Same session, with the catalogue databases listed in read_dbs."""
+    (tmp_path / "config" / "projects.json").write_text(
+        json.dumps({"DEMOW": {"project": "DEMO", "mdb": "/900-TEST", "write_dbs": ["*/DESI/DEMO-MCP-TEST"],
+                              "read_dbs": ["CATADMIN/*", "MASTER/PIPECATA"]}}),
+        encoding="utf-8-sig",
+    )
+    world["dbs"] = {"/DEMO-PIPE": ALLOWED, "/B-1": CATALOGUE, "/B-1/ELBO_1": CATALOGUE, "=67/3": CATALOGUE,
+                    "/A150": "MASTER/PIPECATA"}
+    return world
+
+
+@pytest.mark.parametrize("script", [
+    "CE /DEMO-PIPE\nPSPEC /B-1",
+    "CE /DEMO-PIPE\nNEW ELBO SPREF /B-1/ELBO_1",
+    "CE /DEMO-PIPE\nSPREF =67/3",
+    "CE /DEMO-PIPE\nPSPE /A150",
+    "Q NAME OF /B-1",
+    "if (SPREF eq /B-1/ELBO_1) then\n  !!ok = 1\nendif",
+])
+def test_catalogue_references_are_accepted_as_values(with_catalogue, script):
+    result = guard.guarded_run(script, None)
+    assert result["Ok"] is True
+    assert script in with_catalogue["runs"]
+
+
+@pytest.mark.parametrize("script", [
+    "CE /B-1",
+    "ce /B-1/ELBO_1\nDESC |x|",
+    "CE =67/3",
+    "!s = /B-1",
+    "!e =/A150",
+    "INCLUDE /B-1",
+    "CLAIM /B-1",
+    "REORDER /B-1 BEFORE 1",
+])
+def test_catalogue_references_cannot_be_navigated_to_or_assigned(with_catalogue, script):
+    with pytest.raises(ToolError, match="read-only for the MCP"):
+        guard.guarded_run(script, None)
+    assert script not in with_catalogue["runs"]
+
+
+def test_editing_check_does_not_confuse_a_longer_name(with_catalogue):
+    with_catalogue["dbs"]["/B-1X"] = ALLOWED
+    guard.guarded_run("CE /B-1X\nPSPEC /B-1", None)  # CE is on /B-1X (allowed), /B-1 only as a value
+
+
+def test_unlisted_databases_are_still_refused_with_read_dbs(with_catalogue):
+    with_catalogue["dbs"]["/Steel_Template_Site"] = FORBIDDEN
+    with pytest.raises(ToolError, match="outside the writable databases"):
+        guard.guarded_run("CE /DEMO-PIPE\nPSPEC /B-1\nQ NAME OF /Steel_Template_Site", None)
+
+
+@pytest.mark.parametrize("db", [CATALOGUE, "MASTER/PIPECATA"])
+def test_read_dbs_are_never_saved(with_catalogue, db):
+    with pytest.raises(ToolError, match="not writable"):
+        guard.save_work(db)
+    assert with_catalogue["runs"] == []
+
+
+def test_read_dbs_win_over_an_overlapping_write_pattern(with_catalogue, tmp_path):
+    (tmp_path / "config" / "projects.json").write_text(
+        json.dumps({"DEMOW": {"project": "DEMO", "mdb": "/900-TEST", "write_dbs": ["*"], "read_dbs": ["CATADMIN/*"]}}),
+        encoding="utf-8-sig",
+    )
+    with pytest.raises(ToolError, match="not writable"):
+        guard.save_work(CATALOGUE)
+    with pytest.raises(ToolError, match="read-only for the MCP"):
+        guard.guarded_run("CE /B-1", None)
+
+
 def test_script_without_references_is_not_resolved(world):
     guard.guarded_run("!x = 1", None)
     assert not any("Q DBNAME OF" in run for run in world["runs"])

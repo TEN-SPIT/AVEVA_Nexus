@@ -161,7 +161,11 @@ is then flagged `truncated`. An attribute a type does not have skips that check 
   an allowed database. On E3D 3.1 `SAVEWORK <db>` saves only that database, so changes made in any
   other database stay unsaved and vanish when the session stops. On top of that, a script that names
   an element (`=123/45` or `/NAME`) in a database that is not allowed is refused before it runs, and
-  if the current element is left in such a database it is moved back to WORLD. The last two are
+  if the current element is left in such a database it is moved back to WORLD. Databases listed in
+  `read_dbs` (catalogue and specs, e.g. `CATADMIN/*`) may be named as values (`PSPEC /A150`,
+  `SPREF ...`, `Q ... OF`) so pipes can be modelled, but a script that navigates to them (`CE`),
+  includes, reorders, claims or assigns them to a variable is refused, and `save_work` never saves
+  them (even if a `write_dbs` pattern overlaps). The reference and parking checks are
   best-effort (they cannot see through variables or computed names); the commit gate is the barrier.
 - **Claims.** In a `MULTIWRITE` database whatever a session creates or edits stays claimed by it, and
   `SAVEWORK` does not release it. `save_work` therefore runs `UNCLAIM ALL` right after saving (E3D only
@@ -201,7 +205,7 @@ is then flagged `truncated`. An attribute a type does not have skips that check 
 
 ## `projects.json` (in `NEXUS_LOCAL_DIR\config`)
 One entry per project key: `project`, `mdb`, `module`, `module3d`, `product`, `mon`, `init`, `port`,
-`user` (suggested login name), `auth` (`password` or `windows`) and `write_dbs` (see above). Entries that
+`user` (suggested login name), `auth` (`password` or `windows`), `write_dbs` and `read_dbs` (see above). Entries that
 share a port can only run one at a time.
 
 ## Tests
