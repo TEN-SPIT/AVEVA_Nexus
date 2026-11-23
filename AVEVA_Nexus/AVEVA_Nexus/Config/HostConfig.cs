@@ -88,6 +88,16 @@ namespace AVEVA_Nexus.Config
             return SimpleHttpServer.Prefix;
         }
 
+        // Opens the panel in the default browser: issues a one-time nonce (valid 60 s) that the server trades
+        // for the panel's session cookie.
+        [PMLNetCallable()]
+        public void OpenPanel()
+        {
+            string nonce = SimpleHttpServer.Panel.IssueNonce(DateTime.UtcNow);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                SimpleHttpServer.Prefix + "panel?nonce=" + nonce) { UseShellExecute = true });
+        }
+
         // Add-in version, the same text as GET /api/Health (e.g. "1.1.0+3d20ae6").
         [PMLNetCallable()]
         public string Version()
