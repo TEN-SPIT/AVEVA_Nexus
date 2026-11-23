@@ -90,6 +90,7 @@
     <Compile Include="Addin\AVEVA_Nexux_Addin.cs" />
     <Compile Include="Controllers\ElementController.cs" />
     <Compile Include="Controllers\PmlController.cs" />
+    <Compile Include="Controllers\WorkController.cs" />
     <Compile Include="Exceptions\NexusException.cs" />
     <Compile Include="Exceptions\VariableNotFoundException.cs" />
     <Compile Include="Http\RouteContext.cs" />
@@ -140,6 +141,7 @@
     <Compile Include="Http\SimpleHttpServer.cs" />
     <Compile Include="Services\ElementService.cs" />
     <Compile Include="Services\PmlService.cs" />
+    <Compile Include="Services\WorkService.cs" />
     <Compile Include="Services\QueryService.cs" />
     <Compile Include="Validation\PmlInputValidator.cs" />
     <Compile Include="Validation\RequestGuards.cs" />
