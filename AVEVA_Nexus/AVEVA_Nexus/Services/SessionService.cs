@@ -1,4 +1,5 @@
 using AVEVA_Nexus.Config;
+using AVEVA_Nexus.Guard;
 using AVEVA_Nexus.Integration;
 using AVEVA_Nexus.Models;
 
@@ -19,6 +20,7 @@ namespace AVEVA_Nexus.Services
         {
             SessionInfo info = _provider.GetSessionInfo();
             info.ReadOnly = ReadOnlyMode.IsOn;
+            info.GuardLocked = RunWatch.Current.Pending().Count > 0;
             return info;
         }
     }
