@@ -117,6 +117,8 @@ namespace Nexus.Tests
         public Dictionary<string, string[]> Changed { get; } = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         // Runs at the start of RunScript, so a test can raise Touch while a script "executes".
         public Action OnRun { get; set; }
+        // Contract: DbOf returns null only for a missing element; an E3D failure must throw (the guard fails closed).
+        public bool DbOfThrows { get; set; }
 
         public FakeProvider AddDb(string name, string type, string access = "MULTIWRITE")
         {
@@ -364,6 +366,7 @@ namespace Nexus.Tests
 
         public string DbOf(string reference)
         {
+            if (DbOfThrows) throw new NexusException("Cannot determine the database of " + reference, 500);
             Element element = Find(reference);
             return element == null ? null : element.Db;
         }

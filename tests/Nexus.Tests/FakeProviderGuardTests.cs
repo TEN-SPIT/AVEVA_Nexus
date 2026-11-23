@@ -16,6 +16,14 @@ namespace Nexus.Tests
                 Check.Equal(null, m.DbOf("/NOPE"), "unknown");
             });
 
+            Program.Run("FakeGuard_DbOf_throws_on_failure_instead_of_returning_null", () =>
+            {
+                var m = new FakeProvider { DbOfThrows = true };
+                m.Add(m.World, "SITE", "/A", "X");
+                var ex = Check.Throws<AVEVA_Nexus.Exceptions.NexusException>(() => m.DbOf("/A"), "throws");
+                Check.True(ex != null && ex.StatusCode == 500, "500");
+            });
+
             Program.Run("FakeGuard_ListDatabases_AddDb", () =>
             {
                 var m = new FakeProvider();

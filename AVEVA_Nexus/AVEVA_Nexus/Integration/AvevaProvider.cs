@@ -183,23 +183,29 @@ namespace AVEVA_Nexus.Integration
         // quotes work. Called inside the gate.
         private static DbElement FindByRef(string reference)
         {
-            if (string.IsNullOrEmpty(reference)) return null;
             try
             {
-                DbElement element = reference.StartsWith("=")
-                    ? DbElement.GetElement(reference)
-                    : MDB.CurrentMDB.FindElement(reference);
-                if ((element == null || !element.IsValid) && reference.StartsWith("/") && reference.Length > 1)
-                {
-                    // NEEDS LIVE VERIFICATION: in case FindElement expects the name without its leading '/'
-                    element = MDB.CurrentMDB.FindElement(reference.Substring(1));
-                }
-                return element != null && element.IsValid ? element : null;
+                return FindByRefStrict(reference);
             }
             catch (Exception)
             {
                 return null;
             }
+        }
+
+        // Same lookup, but E3D failures propagate: null only when the lookup cleanly finds no valid element.
+        private static DbElement FindByRefStrict(string reference)
+        {
+            if (string.IsNullOrEmpty(reference)) return null;
+            DbElement element = reference.StartsWith("=")
+                ? DbElement.GetElement(reference)
+                : MDB.CurrentMDB.FindElement(reference);
+            if ((element == null || !element.IsValid) && reference.StartsWith("/") && reference.Length > 1)
+            {
+                // NEEDS LIVE VERIFICATION: in case FindElement expects the name without its leading '/'
+                element = MDB.CurrentMDB.FindElement(reference.Substring(1));
+            }
+            return element != null && element.IsValid ? element : null;
         }
 
         private static string TypeOf(DbElement element)
@@ -539,9 +545,23 @@ namespace AVEVA_Nexus.Integration
         {
             return AvevaGate.Run(() =>
             {
-                DbElement element = FindByRef(reference);
+                // null ONLY for a clean "no such element"; any E3D failure throws (the guard must fail closed).
+                DbElement element;
+                try { element = FindByRefStrict(reference); }
+                catch (NexusException) { throw; }
+                catch (Exception ex)
+                {
+                    Logging.NexusLogger.Error(ex);
+                    throw new NexusException("Cannot determine the database of " + reference + ": " + ex.Message, 500);
+                }
                 if (element == null) return null;
-                string name = DbNameOf(element);
+                string name;
+                try { name = DbNameOf(element); }
+                catch (Exception ex)
+                {
+                    Logging.NexusLogger.Error(ex);
+                    throw new NexusException("Cannot determine the database of " + reference + ": " + ex.Message, 500);
+                }
                 if (string.IsNullOrEmpty(name))
                     throw new NexusException("Cannot determine the database of " + reference, 500);
                 return name;
