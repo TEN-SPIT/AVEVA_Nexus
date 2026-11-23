@@ -362,7 +362,15 @@ namespace Nexus.Tests
             return values;
         }
 
-        public DbInfo[] ListDatabases() { return _dbs.ToArray(); }
+        // Test hooks: make ListDatabases fail, and count SetMdbListener registrations.
+        public bool ListDatabasesThrows { get; set; }
+        public int MdbListenerRegistrations { get; private set; }
+
+        public DbInfo[] ListDatabases()
+        {
+            if (ListDatabasesThrows) throw new NexusException("cannot list databases", 500);
+            return _dbs.ToArray();
+        }
 
         public string DbOf(string reference)
         {
@@ -384,6 +392,6 @@ namespace Nexus.Tests
         }
 
         public void SetTouchListener(Action<string, string> onTouch) { _onTouch = onTouch; }
-        public void SetMdbListener(Action onMdbChanged) { _onMdb = onMdbChanged; }
+        public void SetMdbListener(Action onMdbChanged) { _onMdb = onMdbChanged; MdbListenerRegistrations++; }
     }
 }

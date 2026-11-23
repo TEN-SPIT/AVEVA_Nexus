@@ -19,6 +19,7 @@ namespace Nexus.Tests
                 Environment.SetEnvironmentVariable(ReadOnlyMode.VariableName, "0");
                 AuditLog.ResetForTests(log);
                 GuardState.Current = new GuardState();
+                GuardStartup.ResetForTests();
                 RunWatch.Current.ResetForTests();
                 var m = new FakeProvider().AddDb("PI/DESI/X", "DESI").AddDb("PI/CATA", "CATA").AddDb("PI/RO", "DESI", "READ");
                 body(m, new GuardService(m));
@@ -27,6 +28,7 @@ namespace Nexus.Tests
             {
                 Environment.SetEnvironmentVariable(ReadOnlyMode.VariableName, old);
                 GuardState.Current = new GuardState();
+                GuardStartup.ResetForTests();
                 RunWatch.Current.ResetForTests();
                 AuditLog.ResetForTests(null);
                 try { System.IO.File.Delete(log); } catch { }
@@ -144,6 +146,45 @@ namespace Nexus.Tests
                 m.ChangeMdb();
                 Check.Equal(4, GuardState.Current.Snapshot().Count, "reset on MDB change");
                 Check.Equal(DbState.Blocked, GuardState.Current.Get("PI/DESI/X"), "grants dropped");
+            }));
+
+            Program.Run("Guard_grants_survive_separate_service_and_router_instances_like_one_per_request", () => Setup((m, s) =>
+            {
+                new GuardService(m).Set(true, "{\"db\":\"PI/DESI/X\",\"state\":\"write\"}");
+                new GuardService(m).Set(true, "{\"db\":\"PI/CATA\",\"state\":\"write\"}");
+                Check.Equal(DbState.Write, GuardState.Current.Get("PI/DESI/X"), "A still Write after a second service");
+                Check.Equal(DbState.Write, GuardState.Current.Get("PI/CATA"), "B Write");
+                new GuardService(m).Mode(true, "{\"writable\":true}");
+                new GuardService(m).Acknowledge(true);
+                Check.Equal(DbState.Write, GuardState.Current.Get("PI/DESI/X"), "A survives Mode and Acknowledge");
+
+                var r1 = new AVEVA_Nexus.Http.Router(m);
+                var r2 = new AVEVA_Nexus.Http.Router(m);
+                r1.Route(new AVEVA_Nexus.Http.RouteContext { Method = "POST", Path = "/api/Guard/Set", PanelSession = true, Body = "{\"db\":\"PI/RO\",\"state\":\"valueonly\"}" });
+                r2.Route(new AVEVA_Nexus.Http.RouteContext { Method = "POST", Path = "/api/Guard/Mode", PanelSession = true, Body = "{\"writable\":true}" });
+                Check.Equal(DbState.ValueOnly, GuardState.Current.Get("PI/RO"), "router grant survives a second router");
+                Check.Equal(DbState.Write, GuardState.Current.Get("PI/DESI/X"), "A survives routers");
+            }));
+
+            Program.Run("Guard_fails_closed_when_the_database_list_fails_after_an_MDB_change", () => Setup((m, s) =>
+            {
+                var failing = new FakeProvider().AddDb("PI/DESI/X", "DESI");
+                var svc = new GuardService(failing);
+                svc.Set(true, "{\"db\":\"PI/DESI/X\",\"state\":\"write\"}");
+                Check.Equal(DbState.Write, GuardState.Current.Get("PI/DESI/X"), "precondition");
+                failing.ListDatabasesThrows = true;
+                failing.ChangeMdb();
+                Check.Equal(0, GuardState.Current.Snapshot().Count, "nothing known after the failed reset");
+                Check.Equal(DbState.Blocked, GuardState.Current.Get("PI/DESI/X"), "no Write survives");
+            }));
+
+            Program.Run("GuardStartup_registers_the_mdb_listener_once", () => Setup((m, s) =>
+            {
+                var counting = new FakeProvider().AddDb("PI/DESI/X", "DESI");
+                new GuardService(counting).EnsureStarted();
+                new GuardService(counting).EnsureStarted();
+                new GuardController(counting).EnsureStarted();
+                Check.Equal(1, counting.MdbListenerRegistrations, "listener registered once");
             }));
 
             Program.Run("GuardController_wraps_results_in_ApiResponse", () => Setup((m, s) =>

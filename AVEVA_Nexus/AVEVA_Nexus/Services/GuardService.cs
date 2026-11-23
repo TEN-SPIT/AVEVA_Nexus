@@ -21,8 +21,6 @@ namespace AVEVA_Nexus.Services
         class DbRequest { public string Db { get; set; } }
 
         readonly IAvevaProvider _provider;
-        readonly object _startLock = new object();
-        bool _started;
 
         public GuardService() : this(Providers.Create()) { }
 
@@ -31,21 +29,10 @@ namespace AVEVA_Nexus.Services
             _provider = provider;
         }
 
-        // Lazy start: reset the guard from the current MDB and subscribe to MDB changes (once).
+        // Lazy start, process-wide (see GuardStartup): the service itself is built per request and keeps no state.
         public void EnsureStarted()
         {
-            lock (_startLock)
-            {
-                if (_started) return;
-                ResetState();
-                _provider.SetMdbListener(() => { try { ResetState(); } catch { } });
-                _started = true;
-            }
-        }
-
-        void ResetState()
-        {
-            GuardState.Current.Reset(_provider.ListDatabases());
+            GuardStartup.EnsureStarted(_provider);
         }
 
         public object Set(bool panel, string body)
