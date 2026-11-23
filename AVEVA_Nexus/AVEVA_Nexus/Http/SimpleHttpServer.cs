@@ -132,8 +132,10 @@ namespace AVEVA_Nexus.Http
                 string origin = context.Request.Headers["Origin"];
                 string host = context.Request.Headers["Host"];
                 int port = RequestGuards.PortOfPrefix(Prefix);
+                string cookie = PanelAuth.CookieFromHeader(context.Request.Headers["Cookie"]);
+                bool validCookie = Panel.IsValidCookie(cookie);
                 if (!CorsPolicy.IsOriginAllowed(token, origin)
-                    && !CorsPolicy.IsSameOriginPanelRequest(origin, host, path, port))
+                    && !CorsPolicy.IsSameOriginPanelRequest(origin, host, path, port, validCookie))
                 {
                     await WriteResponse(context, 403, new ApiResponse
                     {
@@ -160,9 +162,13 @@ namespace AVEVA_Nexus.Http
                 // Panel routes (/panel, /api/Guard/*, /api/Monitor/*, and /api/Work/Save with a cookie): Host check,
                 // nonce redemption and cookie check, all decided by PanelPolicy.
                 string nonce = RequestGuards.ParseQuery(context.Request.RawUrl)["nonce"];
-                string cookie = PanelAuth.CookieFromHeader(context.Request.Headers["Cookie"]);
                 var decision = PanelPolicy.Decide(context.Request.HttpMethod, path, host, port,
-                    !string.IsNullOrEmpty(nonce), Panel.IsValidCookie(cookie));
+                    !string.IsNullOrEmpty(nonce), validCookie, origin, context.Request.Headers["Sec-Fetch-Site"]);
+                if (decision == PanelDecision.NotFound)
+                {
+                    await WriteResponse(context, 404, new ApiResponse { Success = false, Error = "Not found" });
+                    return;
+                }
                 if (decision == PanelDecision.Forbidden)
                 {
                     await WriteResponse(context, 403, new ApiResponse { Success = false, Error = "Forbidden host" });
@@ -188,7 +194,7 @@ namespace AVEVA_Nexus.Http
                     return;
                 }
                 bool panelSession = decision == PanelDecision.Allowed;
-                if (panelSession && path.TrimEnd('/').Equals("/panel", StringComparison.OrdinalIgnoreCase))
+                if (panelSession && PanelPolicy.IsPanelPage(path))
                 {
                     // The page itself is served by a later task.
                     await WriteResponse(context, 404, new ApiResponse { Success = false, Error = "Panel page not available" });

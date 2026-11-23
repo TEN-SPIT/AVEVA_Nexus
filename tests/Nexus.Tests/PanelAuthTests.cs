@@ -112,6 +112,51 @@ namespace Nexus.Tests
                 Check.True(PanelPolicy.Decide("GET", "/PANEL/", H, P, false, true) == PanelDecision.Allowed, "case and slash");
             });
 
+            Program.Run("PanelPolicy_classifies_paths_like_the_router_segments", () =>
+            {
+                const int P = 5001;
+                string H = "localhost:" + P;
+                // Router matches segments[1] whatever segments[0] is: none of these may end up NotPanel.
+                foreach (string path in new[] { "/x/Guard/Set", "/API2/Guard/Set", "/foo/Monitor/State", "/x/Work/Save", "/x/guard/set" })
+                    Check.True(PanelPolicy.Decide("POST", path, H, P, false, false) == PanelDecision.NotFound, "not under api: " + path);
+                // Spellings that Router normalises to /api/Guard/Set are classified like it, never token-only.
+                foreach (string path in new[] { "//api/Guard/Set", "/api/guard/Set", "/API/GUARD/Set/", "/api//Guard/Set", "/api/Guard//Set" })
+                {
+                    var d = PanelPolicy.Decide("POST", path, H, P, false, false);
+                    Check.True(d == PanelDecision.Unauthorized || d == PanelDecision.NotFound, "no cookie: " + path + " -> " + d);
+                    var c = PanelPolicy.Decide("POST", path, H, P, false, true);
+                    Check.True(c == PanelDecision.Allowed || c == PanelDecision.NotFound, "cookie: " + path + " -> " + c);
+                }
+                Check.True(PanelPolicy.Decide("POST", "//api/Guard/Set", H, P, false, false) == PanelDecision.Unauthorized, "double slash prefix");
+                Check.True(PanelPolicy.Decide("POST", "/API/WORK/SAVE", H, P, false, true) == PanelDecision.Allowed, "save casing, cookie");
+                Check.True(PanelPolicy.Decide("POST", "/API/WORK/SAVE", H, P, false, false) == PanelDecision.NotPanel, "save casing, no cookie");
+                Check.True(PanelPolicy.IsPanelPage("//panel/") && !PanelPolicy.IsPanelPage("/x/panel"), "panel page helper");
+            });
+
+            Program.Run("PanelPolicy_cookie_requests_must_be_same_origin", () =>
+            {
+                const int P = 5001;
+                string H = "localhost:" + P;
+                string O = "http://localhost:5001";
+                Check.True(PanelPolicy.Decide("POST", "/api/Guard/Set", H, P, false, true, "http://localhost:6000", null) == PanelDecision.Forbidden, "other port origin");
+                Check.True(PanelPolicy.Decide("POST", "/api/Work/Save", H, P, false, true, "http://evil.com", null) == PanelDecision.Forbidden, "evil origin on save");
+                Check.True(PanelPolicy.Decide("POST", "/api/Guard/Set", H, P, false, true, O, "same-site") == PanelDecision.Forbidden, "same-site");
+                Check.True(PanelPolicy.Decide("POST", "/api/Guard/Set", H, P, false, true, null, "cross-site") == PanelDecision.Forbidden, "cross-site");
+                Check.True(PanelPolicy.Decide("POST", "/api/Guard/Set", H, P, false, true, O, "same-origin") == PanelDecision.Allowed, "same-origin");
+                Check.True(PanelPolicy.Decide("GET", "/panel", H, P, false, true, null, "none") == PanelDecision.Allowed, "typed url");
+                Check.True(PanelPolicy.Decide("GET", "/api/Monitor/State", H, P, false, true, null, null) == PanelDecision.Allowed, "no headers");
+            });
+
+            Program.Run("CorsPolicy_same_origin_exception_covers_work_save_only_with_a_cookie", () =>
+            {
+                Check.True(!CorsPolicy.IsSameOriginPanelRequest("http://localhost:5001", "localhost:5001", "/api/Work/Save", 5001), "4-arg: no");
+                Check.True(!CorsPolicy.IsSameOriginPanelRequest("http://localhost:5001", "localhost:5001", "/api/Work/Save", 5001, false), "no cookie");
+                Check.True(CorsPolicy.IsSameOriginPanelRequest("http://localhost:5001", "localhost:5001", "/api/Work/Save", 5001, true), "cookie");
+                Check.True(!CorsPolicy.IsSameOriginPanelRequest("http://evil.com", "localhost:5001", "/api/Work/Save", 5001, true), "evil origin");
+                Check.True(!CorsPolicy.IsSameOriginPanelRequest("http://localhost:5001", "localhost:5001", "/x/Guard/Set", 5001, true), "not under api");
+                Check.True(!CorsPolicy.IsSameOriginPanelRequest("http://localhost:5001", "localhost:5001", "/api/Element/Get", 5001, true), "other route with cookie");
+            });
+
             Program.Run("PanelPolicy_token_skip_only_on_panel_routes", () =>
             {
                 Check.True(PanelPolicy.SkipsToken("/api/Work/Save"), "save");

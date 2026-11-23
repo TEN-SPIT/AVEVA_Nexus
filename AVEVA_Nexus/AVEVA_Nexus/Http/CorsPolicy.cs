@@ -18,13 +18,24 @@ namespace AVEVA_Nexus.Http
         // address (localhost or 127.0.0.1 on its port) and the path is /panel, /api/Guard/* or /api/Monitor/*.
         public static bool IsSameOriginPanelRequest(string origin, string host, string path, int port)
         {
-            if (string.IsNullOrEmpty(origin) || string.IsNullOrEmpty(host) || string.IsNullOrEmpty(path)) return false;
+            return IsSameOriginPanelRequest(origin, host, path, port, false);
+        }
+
+        // Same, and /api/Work/Save too (the panel's Save button) but only with a valid panel cookie.
+        public static bool IsSameOriginPanelRequest(string origin, string host, string path, int port, bool validCookie)
+        {
+            if (string.IsNullOrEmpty(host) || string.IsNullOrEmpty(path)) return false;
+            if (!IsSameOrigin(origin, port) || !RequestGuards.IsLocalHostHeader(host, port)) return false;
+            return PanelPolicy.IsPanelRoute(path)
+                || (validCookie && PanelPolicy.SkipsToken(path) && PanelPolicy.IsWorkSave(path));
+        }
+
+        // Origin exactly http://localhost:<port> or http://127.0.0.1:<port>.
+        public static bool IsSameOrigin(string origin, int port)
+        {
+            if (string.IsNullOrEmpty(origin)) return false;
             string suffix = ":" + port;
-            bool originOk = origin == "http://localhost" + suffix || origin == "http://127.0.0.1" + suffix;
-            if (!originOk || !RequestGuards.IsLocalHostHeader(host, port)) return false;
-            return path.TrimEnd('/').Equals("/panel", System.StringComparison.OrdinalIgnoreCase)
-                || path.StartsWith("/api/Guard/", System.StringComparison.OrdinalIgnoreCase)
-                || path.StartsWith("/api/Monitor/", System.StringComparison.OrdinalIgnoreCase);
+            return origin == "http://localhost" + suffix || origin == "http://127.0.0.1" + suffix;
         }
 
         public static bool IsOriginAllowed(string token, string origin)

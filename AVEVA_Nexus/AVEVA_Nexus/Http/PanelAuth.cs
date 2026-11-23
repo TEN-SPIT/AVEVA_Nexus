@@ -102,56 +102,86 @@ namespace AVEVA_Nexus.Http
         RedeemNonce,    // GET /panel?nonce=...: try to redeem, then 302 or 401
         Allowed,        // panel session (valid cookie) on a panel route
         Unauthorized,   // panel route without a valid cookie: 401
-        Forbidden       // panel route with a Host header that is not the exact loopback: 403
+        Forbidden,      // wrong Host, or a cookie request that is not same-origin: 403
+        NotFound        // a Guard/Monitor/Work route not under /api, or with empty segments: 404
     }
 
     // Which requests belong to the panel and what to do with them, decided from plain values so that
-    // SimpleHttpServer only has to act on the result.
+    // SimpleHttpServer only has to act on the result. Paths are segmented exactly like Router does
+    // (Trim('/').Split('/')), so no spelling that reaches a handler can dodge the classification.
     public static class PanelPolicy
     {
-        static string Norm(string path)
+        static string[] Segments(string path)
         {
-            return (path ?? "").TrimEnd('/');
+            return (path ?? "").Trim('/').Split('/');
         }
 
-        static bool IsPanelPage(string path)
+        static bool Is(string[] seg, int i, string name)
         {
-            return Norm(path).Equals("/panel", StringComparison.OrdinalIgnoreCase);
+            return seg.Length > i && seg[i].Equals(name, StringComparison.OrdinalIgnoreCase);
         }
 
-        static bool IsGuardOrMonitor(string path)
+        // /panel (the page itself).
+        public static bool IsPanelPage(string path)
         {
-            return path != null
-                && (path.StartsWith("/api/Guard/", StringComparison.OrdinalIgnoreCase)
-                    || path.StartsWith("/api/Monitor/", StringComparison.OrdinalIgnoreCase));
+            var seg = Segments(path);
+            return seg.Length == 1 && Is(seg, 0, "panel");
         }
 
-        static bool IsWorkSave(string path)
+        // Router's module segment (segments[1]) is Guard or Monitor, whatever segments[0] is.
+        public static bool IsGuardOrMonitor(string path)
         {
-            return Norm(path).Equals("/api/Work/Save", StringComparison.OrdinalIgnoreCase);
+            var seg = Segments(path);
+            return Is(seg, 1, "Guard") || Is(seg, 1, "Monitor");
+        }
+
+        public static bool IsWorkSave(string path)
+        {
+            var seg = Segments(path);
+            return Is(seg, 1, "Work") && Is(seg, 2, "Save");
+        }
+
+        // A panel-owned route under the proper root: /panel, /api/Guard/*, /api/Monitor/*.
+        public static bool IsPanelRoute(string path)
+        {
+            return IsPanelPage(path) || (IsGuardOrMonitor(path) && Is(Segments(path), 0, "api"));
         }
 
         // Routes a panel session may call without X-Nexus-Token (the panel has no token).
         public static bool SkipsToken(string path)
         {
-            return IsGuardOrMonitor(path) || IsWorkSave(path);
+            return Is(Segments(path), 0, "api") && (IsGuardOrMonitor(path) || IsWorkSave(path));
         }
 
         public static PanelDecision Decide(string method, string path, string host, int port, bool hasNonce, bool validCookie)
         {
+            return Decide(method, path, host, port, hasNonce, validCookie, null, null);
+        }
+
+        public static PanelDecision Decide(string method, string path, string host, int port, bool hasNonce, bool validCookie,
+            string origin, string secFetchSite)
+        {
+            var seg = Segments(path);
+            bool module = IsGuardOrMonitor(path) || (Is(seg, 1, "Work"));
+            if (module && !Is(seg, 0, "api")) return PanelDecision.NotFound;
+            // Empty segments ("/api//Guard/Set") are never a valid route: refuse them outright.
+            if (seg.Length > 1 && System.Array.IndexOf(seg, "") >= 0) return PanelDecision.NotFound;
+
             bool page = IsPanelPage(path);
             bool strict = page || IsGuardOrMonitor(path);
-            if (!strict)
-            {
-                // /api/Work/Save is shared with MCP clients: only a valid cookie makes it a panel request.
-                return IsWorkSave(path) && validCookie && RequestGuards.IsLocalHostHeader(host, port)
-                    ? PanelDecision.Allowed
-                    : PanelDecision.NotPanel;
-            }
+            if (!strict && !(IsWorkSave(path) && validCookie)) return PanelDecision.NotPanel;
             if (!RequestGuards.IsLocalHostHeader(host, port)) return PanelDecision.Forbidden;
             if (page && hasNonce && string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
                 return PanelDecision.RedeemNonce;
-            return validCookie ? PanelDecision.Allowed : PanelDecision.Unauthorized;
+            if (!validCookie) return PanelDecision.Unauthorized;
+
+            // Cookies are not isolated by port: a page on another localhost port can make the browser send them.
+            if (!string.IsNullOrEmpty(origin) && !CorsPolicy.IsSameOrigin(origin, port)) return PanelDecision.Forbidden;
+            if (!string.IsNullOrEmpty(secFetchSite)
+                && !secFetchSite.Equals("same-origin", StringComparison.OrdinalIgnoreCase)
+                && !secFetchSite.Equals("none", StringComparison.OrdinalIgnoreCase))
+                return PanelDecision.Forbidden;
+            return PanelDecision.Allowed;
         }
     }
 }
