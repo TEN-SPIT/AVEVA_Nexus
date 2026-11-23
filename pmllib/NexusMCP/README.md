@@ -39,8 +39,9 @@ Cualquiera de estas tres formas:
   - Con Nexus en marcha, el cambio se aplica **en el momento**.
   - Con Nexus parado, se aplica al pulsar *Iniciar*.
   - Antes de pasar a **Edición** se pide confirmación: Claude podrá modificar el modelo, pero solo en las
-    bases de datos autorizadas en el MCP (`write_dbs` de `projects.json`), y solo guardará con su herramienta
-    `save_work`. Esa herramienta guarda **también tus cambios pendientes** en esa base.
+    bases de datos que tú abras para escritura en el panel web de Nexus (botón *Panel*; por defecto todas están
+    bloqueadas), y solo guardará con su herramienta `save_work`, que Nexus solo acepta para una base abierta para
+    escritura. Esa herramienta guarda **también tus cambios pendientes** en esa base.
   - Si dices que no, el panel vuelve a Lectura.
 - **Iniciar:** arranca Nexus en esta sesión con el modo elegido. Es `!!nexusstart(TRUE|FALSE)`. Si Nexus ya
   estaba en marcha, por ejemplo arrancado por la macro del lanzador, solo aplica el modo.

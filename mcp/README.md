@@ -154,7 +154,7 @@ is then flagged `truncated`. An attribute a type does not have skips that check 
 ## Security model
 - Nexus starts **read-only** and blocks `PML/Execute` and `PML/Run`. Writing needs `writable=true`
   **and** the project listed in `NEXUS_WRITABLE_PROJECTS`; use a test MDB, never production.
-- **Permissions (Nexus, not the MCP).** All rules live in Nexus. The person grants what a session may
+- **Permissions (Nexus, not the MCP).** (Full description, routes and limits: [../docs/guard-and-panel.md](../docs/guard-and-panel.md).) All rules live in Nexus. The person grants what a session may
   write, per database, in the Nexus panel; the MCP has no database lists and no guard of its own.
   `run_pml`, `pml_eval`, `call_pml_function`, `save_work`, `save_pml`, `delete_pml` and `list_pml`
   forward to `/api/PML/Run`, `/api/Work/Save` and `/api/Sandbox/*`, and a refusal from Nexus is shown
@@ -183,7 +183,7 @@ is then flagged `truncated`. An attribute a type does not have skips that check 
   names and passwords with spaces or `& | < > ^ % "` are refused.
 - `save_pml` (checked by Nexus) only accepts files named `mcp...` that define a single `mcp...` function/object/form, so
   test code can never shadow a real tool in the shared PMLLIB.
-- The MCP server is not the security boundary: Nexus is.
+- The MCP server is not the security boundary: Nexus is. The guard's calls into E3D are not yet verified in a live E3D 3.1 (see the Status section of that document).
 
 ## `projects.json` (in `NEXUS_LOCAL_DIR\config`)
 One entry per project key: `project`, `mdb`, `module`, `module3d`, `product`, `mon`, `init`, `port`,
