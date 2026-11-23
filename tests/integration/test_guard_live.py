@@ -116,8 +116,7 @@ def test_granted_write_lets_a_script_create_a_site_and_work_save_saves_it():
         assert status == 200 and body["Data"]["saved"] == TEST_DB, (status, body)
     finally:
         if created:  # only what this run created
-            run(f"CE /{SITE}
-DELETE SITE")
+            run(f"CE /{SITE}\nDELETE SITE")
             call("POST", "/api/Work/Save", {"db": TEST_DB}, token=False)
 
 
