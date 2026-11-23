@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading.Tasks;
 
 using AVEVA_Nexus.Exceptions;
+using AVEVA_Nexus.Guard;
 using AVEVA_Nexus.Integration;
 using AVEVA_Nexus.Models;
 using AVEVA_Nexus.Scripts;
@@ -15,20 +16,58 @@ namespace AVEVA_Nexus.Services
     public class PmlService
     {
         private readonly IAvevaProvider _provider;
+        private readonly ILogFiles _logFiles;
 
         public PmlService() : this(Providers.Create()) { }
 
-        public PmlService(IAvevaProvider provider)
+        public PmlService(IAvevaProvider provider) : this(provider, new TempLogFiles()) { }
+
+        public PmlService(IAvevaProvider provider, ILogFiles logFiles)
         {
             _provider = provider;
-        }
-
-        public bool Execute(string command)
-        {
-            return _provider.ExecuteCommand(command);
+            _logFiles = logFiles;
+            // Idempotent: the provider only keeps the latest callback. OnTouch never throws.
+            _provider.SetTouchListener(RunWatch.Current.OnTouch);
         }
 
         private const int MaxScriptLines = 500;
+
+        // Execute: one command, through the same guard pipeline as Run.
+        public bool Execute(string command)
+        {
+            GuardState snapshot = Precheck("pml_execute", command);
+            RunWatch.Window window = RunWatch.Current.Begin(snapshot);
+            bool ok = false;
+            NexusException failure = null;
+            try
+            {
+                ok = _provider.ExecuteCommand(command);
+            }
+            catch (NexusException ex)
+            {
+                failure = ex;
+            }
+            finally
+            {
+                window.Dispose();
+            }
+            ParkIfNeeded(new List<string>());
+
+            IList<Violation> violations = window.Violations;
+            if (violations.Count > 0)
+            {
+                string message = ViolationMessage(violations);
+                Audit("pml_execute", command, "violation", message);
+                throw new NexusException(message, 403);
+            }
+            if (failure != null)
+            {
+                Audit("pml_execute", command, "pml_errors", failure.Message);
+                throw failure;
+            }
+            Audit("pml_execute", command, ok ? "ok" : "pml_errors", null);
+            return ok;
+        }
 
         public RunResult Run(RunRequest request)
         {
@@ -48,7 +87,160 @@ namespace AVEVA_Nexus.Services
                 .Distinct()
                 .ToList();
 
-            return _provider.RunScript(units, names);
+            GuardState snapshot = Precheck("run_pml", request.Script);
+
+            // The log wrapper goes in only now: the scan refuses ALPHA LOG in user scripts.
+            string logPath = null;
+            string logNote = null;
+            if (request.Log)
+            {
+                try
+                {
+                    logPath = _logFiles.NewPath();
+                    if (logPath != null && logPath.IndexOf(' ') >= 0)
+                    {
+                        // PML paths are not quoted here, so spaces would break the command.
+                        logPath = null;
+                        logNote = "(not captured: temp path has spaces)";
+                    }
+                }
+                catch (Exception)
+                {
+                    logPath = null;
+                    logNote = "(not captured: no log file available)";
+                }
+                if (logPath != null)
+                {
+                    string wrapped = "ALPHA LOG /" + logPath.Replace('\\', '/') + "\n" + request.Script + "\nALPHA LOG END";
+                    units = ScriptSplitter.Split(wrapped);
+                }
+            }
+
+            RunWatch.Window window = RunWatch.Current.Begin(snapshot);
+            RunResult result = null;
+            string failure = null;
+            try
+            {
+                result = _provider.RunScript(units, names);
+            }
+            catch (Exception ex)
+            {
+                failure = ex.Message;
+                throw;
+            }
+            finally
+            {
+                window.Dispose();
+                if (failure != null) Audit("run_pml", request.Script, "pml_errors", failure);
+                if (logPath != null && result == null) { try { _logFiles.ReadAndDelete(logPath); } catch (Exception) { } }
+            }
+
+            if (logPath != null)
+            {
+                try { result.Log = _logFiles.ReadAndDelete(logPath); }
+                catch (Exception ex) { result.Log = "(log not readable: " + ex.Message + ")"; }
+                int before = result.Errors.Count;
+                result.Errors.RemoveAll(e => e != null && e.StartsWith("PML command failed: ALPHA LOG", StringComparison.Ordinal));
+                if (result.Errors.Count != before) result.Ok = result.Errors.Count == 0;
+            }
+            else if (logNote != null)
+            {
+                result.Log = logNote;
+            }
+
+            ParkIfNeeded(result.Warnings);
+            result.Violations = window.Violations.ToList();
+
+            string status = result.Violations.Count > 0 ? "violation" : result.Errors.Count > 0 || !result.Ok ? "pml_errors" : "ok";
+            string detail = result.Violations.Count > 0 ? ViolationMessage(result.Violations)
+                : result.Errors.Count > 0 ? string.Join("; ", result.Errors) : null;
+            Audit("run_pml", request.Script, status, detail);
+            return result;
+        }
+
+        // Scan and reference check on a snapshot of the grants taken now. Any exception here is a refusal:
+        // a script is never run unchecked. Audits the refusal and throws NexusException.
+        private GuardState Precheck(string tool, string script)
+        {
+            GuardState snapshot = GuardState.Current.Clone();
+            string refusal = null;
+            int status = 403;
+            try
+            {
+                refusal = PmlScan.Forbidden(script);
+            }
+            catch (Exception)
+            {
+                refusal = "The script could not be scanned, so it is refused.";
+            }
+            if (refusal == null)
+            {
+                try
+                {
+                    refusal = ReferenceCheck.Evaluate(script, _provider.DbOf, snapshot);
+                }
+                catch (Exception)
+                {
+                    refusal = "Cannot verify which databases the script touches";
+                    status = 500;
+                }
+            }
+            if (refusal != null)
+            {
+                Audit(tool, script, "refused", refusal);
+                throw new NexusException(refusal, status);
+            }
+            return snapshot;
+        }
+
+        private static string ViolationMessage(IList<Violation> violations)
+        {
+            return "Write guard violation (Nexus is now read-only): " + string.Join(" ", violations.Select(v => v.Detail));
+        }
+
+        // The session must not stay on an element of a database that is not open for writing.
+        private void ParkIfNeeded(List<string> warnings)
+        {
+            try
+            {
+                string db = _provider.CurrentDb();
+                if (db == null || GuardState.Current.Get(db) != DbState.Write)
+                {
+                    _provider.ParkAtWorld();
+                    warnings.Add("The current element was in a database not open for writing (or unknown): the session was moved to the WORLD.");
+                }
+            }
+            catch (Exception ex)
+            {
+                warnings.Add("Could not check or park the current element: " + ex.Message);
+            }
+        }
+
+        // Best effort: an audit problem never fails the call.
+        private void Audit(string tool, string script, string status, string detail)
+        {
+            try
+            {
+                string project = null, mdb = null;
+                try
+                {
+                    SessionInfo info = _provider.GetSessionInfo();
+                    if (info != null) { project = info.Project; mdb = info.Mdb; }
+                }
+                catch (Exception) { }
+                AuditLog.Append(new AuditEntry
+                {
+                    Utc = DateTime.UtcNow,
+                    Tool = tool,
+                    Project = project,
+                    Mdb = mdb,
+                    Status = status,
+                    ScriptSha256 = AuditLog.Sha256Hex(script),
+                    ScriptHead = script,
+                    Detail = detail
+                });
+            }
+            catch (Exception) { }
         }
 
         public string GetString(string name)

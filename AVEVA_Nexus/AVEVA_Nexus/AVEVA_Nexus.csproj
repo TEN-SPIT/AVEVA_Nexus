@@ -104,6 +104,9 @@
     <Compile Include="Guard\AuditLog.cs" />
     <Compile Include="Guard\GuardState.cs" />
     <Compile Include="Guard\ReferenceCheck.cs" />
+    <Compile Include="Guard\RunWatch.cs" />
+    <Compile Include="Guard\Violation.cs" />
+    <Compile Include="Services\LogFiles.cs" />
     <Compile Include="Query\TreeWalk.cs" />
     <Compile Include="Query\TypeNameMap.cs" />
     <Compile Include="Validation\ElementRefs.cs" />

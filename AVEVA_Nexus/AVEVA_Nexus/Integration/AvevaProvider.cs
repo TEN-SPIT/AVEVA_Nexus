@@ -688,6 +688,13 @@ namespace AVEVA_Nexus.Integration
                 .Where(e => e != null && e.IsValid);
         }
 
+        // Database name for a touch event; null (reported as "?") when it cannot be resolved, even if E3D throws.
+        private static string TouchedDb(DbElement element)
+        {
+            try { return DbNameOf(element); }
+            catch (Exception) { return null; }
+        }
+
         private static readonly object ListenerLock = new object();
         private static Action<string, string> _onTouch;
         private static Action _onMdbChanged;
@@ -710,8 +717,10 @@ namespace AVEVA_Nexus.Integration
                 try
                 {
                     var callback = _onTouch;
-                    string db = callback == null || e.Element == null ? null : DbNameOf(e.Element);
-                    if (db != null) callback(db, "claim");
+                    if (callback == null) return;
+                    // "?" when the database cannot be resolved: the run watch treats it as a violation (fail closed)
+                    string db = e.Element == null ? null : TouchedDb(e.Element);
+                    callback(db ?? "?", "claim");
                 }
                 catch (Exception ex) { Logging.NexusLogger.Error(ex); }
             };
@@ -721,7 +730,8 @@ namespace AVEVA_Nexus.Integration
                 {
                     var callback = _onTouch;
                     if (callback == null || e.ChangeList == null) return;
-                    foreach (string db in ChangedElementsOf(e.ChangeList).Select(DbNameOf).Where(n => n != null).Distinct())
+                    // "?" for an element whose database cannot be resolved (fail closed in the run watch)
+                    foreach (string db in ChangedElementsOf(e.ChangeList).Select(el => TouchedDb(el) ?? "?").Distinct())
                         callback(db, "change");
                 }
                 catch (Exception ex) { Logging.NexusLogger.Error(ex); }
