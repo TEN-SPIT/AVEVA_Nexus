@@ -48,5 +48,6 @@ $rsp = Join-Path $out 'tests.rsp'
 if ($LASTEXITCODE -ne 0) { Write-Error "Test build failed (csc exit $LASTEXITCODE)"; exit 1 }
 Copy-Item $newtonsoft $out -Force
 
+$env:NEXUS_PANEL_HTML = Join-Path $src 'Panel\panel.html'
 & $exe --junit (Join-Path $out 'test-results.xml')
 exit $LASTEXITCODE

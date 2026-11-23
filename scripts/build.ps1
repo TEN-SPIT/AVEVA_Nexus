@@ -40,7 +40,8 @@ $refs = 'Aveva.ApplicationFramework', 'Aveva.Core.Commands', 'Aveva.Core.Databas
     ForEach-Object { '/r:"' + (Join-Path $E3dDir "$_.dll") + '"' }
 @(
     '/nologo', '/target:library', '/platform:x86', "/out:`"$(Join-Path $Out 'AVEVA_Nexux_Addin.dll')`"",
-    "/r:`"$newtonsoft`"", '/r:System.Configuration.dll', '/r:System.Net.Http.dll'
+    "/r:`"$newtonsoft`"", '/r:System.Configuration.dll', '/r:System.Net.Http.dll',
+    "/resource:`"$(Join-Path $src 'Panel\panel.html')`",AVEVA_Nexus.Panel.panel.html"
 ) + $refs + $files | Set-Content $rsp -Encoding ASCII
 
 & $csc "@$rsp"
