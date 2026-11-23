@@ -80,6 +80,20 @@ namespace Nexus.Tests
                 Check.Equal(0, calls, "nothing ran");
             });
 
+            Program.Run("Batch_refuses_Guard_Monitor_and_Work_modules_before_running_anything", () =>
+            {
+                foreach (string module in new[] { "Guard/Set", "guard/Panic", "Monitor/State", "Work/Save", "WORK/save?x=1" })
+                {
+                    int calls = 0;
+                    var ex = Check.Throws<NexusException>(() => BatchRunner.Run(
+                        "{\"requests\":[{\"path\":\"/api/A\"},{\"method\":\"POST\",\"path\":\"/api/" + module + "\"}]}",
+                        ctx => { calls++; return null; }), module);
+                    Check.Equal(400, ex.StatusCode, module + " status");
+                    Check.True(ex.Message.Contains("not allowed"), module + " message <" + ex.Message + ">");
+                    Check.Equal(0, calls, module + " nothing ran");
+                }
+            });
+
             Program.Run("Batch_rejects_empty_or_malformed_body_with_400", () =>
             {
                 foreach (var body in new[] { "", "{}", "{\"requests\":[]}", "{not json", "{\"requests\":5}" })
