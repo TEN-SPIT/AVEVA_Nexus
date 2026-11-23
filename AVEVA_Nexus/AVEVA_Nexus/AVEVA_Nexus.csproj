@@ -101,6 +101,7 @@
     <Compile Include="Models\ElementModels.cs" />
     <Compile Include="Models\HealthInfo.cs" />
     <Compile Include="Models\DbInfo.cs" />
+    <Compile Include="Guard\AuditLog.cs" />
     <Compile Include="Guard\GuardState.cs" />
     <Compile Include="Guard\ReferenceCheck.cs" />
     <Compile Include="Query\TreeWalk.cs" />
