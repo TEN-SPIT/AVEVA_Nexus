@@ -46,6 +46,17 @@ namespace AVEVA_Nexus.Guard
             }
         }
 
+        // End of the Nexus session: nothing stays granted and the next EnsureStarted re-reads the databases.
+        // (The MDB listener stays registered on the provider; it only re-reads databases, never grants.)
+        public static void Clear()
+        {
+            lock (Lock)
+            {
+                _started = false;
+                GuardState.Current.Reset(null);
+            }
+        }
+
         public static void ResetForTests()
         {
             lock (Lock) { _started = false; }

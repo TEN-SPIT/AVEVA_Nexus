@@ -44,6 +44,11 @@ namespace AVEVA_Nexus.Config
             AvevaGate.Configure(Environment.GetEnvironmentVariable);
             Console.WriteLine("Nexus dispatch mode: " + AvevaGate.Mode);
             _host.Start();
+
+            // Best effort: take the real databases into the guard now (all Blocked) so the panel and the first
+            // request see them. A failure here never stops Nexus: the guard also starts lazily on first use.
+            try { AVEVA_Nexus.Guard.GuardStartup.EnsureStarted(Providers.Create()); }
+            catch (Exception ex) { try { AVEVA_Nexus.Logging.NexusLogger.Error(ex); } catch { } }
         }
 
         // "ui-thread" (E3D calls run on the interface thread) or "direct" (on the request thread).
@@ -57,6 +62,12 @@ namespace AVEVA_Nexus.Config
         public void Stop()
         {
             _host?.Stop();
+
+            // Permissions die with the Nexus session: nothing stays granted, the panel's cookies are void, and the
+            // next Start re-reads the databases.
+            try { SimpleHttpServer.Panel.Revoke(); } catch { }
+            try { AVEVA_Nexus.Guard.GuardStartup.Clear(); }
+            catch (Exception ex) { try { AVEVA_Nexus.Logging.NexusLogger.Error(ex); } catch { } }
         }
 
         // True while the gateway is listening (so a button can tell "already started" from "stopped").

@@ -187,6 +187,19 @@ namespace Nexus.Tests
                 Check.Equal(1, counting.MdbListenerRegistrations, "listener registered once");
             }));
 
+            Program.Run("GuardStartup_Clear_drops_the_grants_and_the_next_start_rereads_the_databases", () => Setup((m, s) =>
+            {
+                GuardStartup.EnsureStarted(m);
+                s.Set(true, "{\"db\":\"PI/DESI/X\",\"state\":\"write\"}");
+                Check.Equal(DbState.Write, GuardState.Current.Get("PI/DESI/X"), "precondition");
+                GuardStartup.Clear();
+                Check.Equal(0, GuardState.Current.Snapshot().Count, "nothing known after Clear");
+                Check.Equal(DbState.Blocked, GuardState.Current.Get("PI/DESI/X"), "grant gone");
+                GuardStartup.EnsureStarted(m);
+                Check.Equal(DbState.Blocked, GuardState.Current.Get("PI/DESI/X"), "re-read: Blocked again");
+                Check.True(GuardState.Current.Snapshot().Count > 0, "databases re-read at the next start");
+            }));
+
             Program.Run("GuardController_wraps_results_in_ApiResponse", () => Setup((m, s) =>
             {
                 var c = new GuardController(m);

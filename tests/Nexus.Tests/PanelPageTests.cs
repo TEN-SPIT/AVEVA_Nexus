@@ -16,6 +16,30 @@ namespace Nexus.Tests
                 Check.True(html.Contains("/api/Work/Save") && html.Contains("/api/Guard/Panic"), "calls routes");
             });
 
+            Program.Run("Panel_bytes_have_no_BOM_and_the_security_headers_are_set", () =>
+            {
+                byte[] b = PanelPage.Bytes();
+                Check.True(b.Length > 3 && !(b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF), "no BOM");
+                Check.True(System.Text.Encoding.UTF8.GetString(b).TrimStart().StartsWith("<!"), "starts with the doctype");
+                var h = new System.Collections.Generic.Dictionary<string, string>();
+                foreach (string[] kv in PanelPage.Headers) h[kv[0]] = kv[1];
+                Check.Equal("no-store", h["Cache-Control"], "no-store");
+                Check.Equal("nosniff", h["X-Content-Type-Options"], "nosniff");
+                Check.Equal("DENY", h["X-Frame-Options"], "frame deny");
+                Check.Equal("no-referrer", h["Referrer-Policy"], "referrer");
+                string csp = h["Content-Security-Policy"];
+                Check.True(csp.Contains("default-src 'none'") && csp.Contains("connect-src 'self'") && csp.Contains("frame-ancestors 'none'"), "csp");
+                Check.True(!csp.Contains("http"), "csp names no external origin");
+            });
+
+            Program.Run("Panel_trace_redacts_the_nonce_of_the_panel_url_only", () =>
+            {
+                Check.Equal("/panel?<redacted>", PanelPage.RedactForTrace("/panel?nonce=abc"), "panel");
+                Check.Equal("/PANEL/?<redacted>", PanelPage.RedactForTrace("/PANEL/?nonce=abc"), "case and slash");
+                Check.Equal("/panel", PanelPage.RedactForTrace("/panel"), "no query");
+                Check.Equal("/api/Element/Get?dbref=%3D1", PanelPage.RedactForTrace("/api/Element/Get?dbref=%3D1"), "other routes unchanged");
+            });
+
             Program.Run("Panel_makes_no_external_requests", () =>
             {
                 string html = PanelPage.Html();

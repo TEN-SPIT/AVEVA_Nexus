@@ -117,10 +117,14 @@ namespace AVEVA_Nexus.Http
                 Trace.Line("HTTP REQUEST RECEIVED");
                 Trace.Line("========================================");
 
-                Trace.Line($"RawUrl       : {context.Request.RawUrl}");
+                string tracedUrl = PanelPage.RedactForTrace(context.Request.RawUrl);
+                Trace.Line($"RawUrl       : {tracedUrl}");
                 Trace.Line($"AbsolutePath : {context.Request.Url.AbsolutePath}");
                 Trace.Line($"HttpMethod   : {context.Request.HttpMethod}");
-                Trace.Line($"Url          : {context.Request.Url}");
+                string tracedFullUrl = tracedUrl == context.Request.RawUrl
+                    ? context.Request.Url.ToString()
+                    : context.Request.Url.GetLeftPart(UriPartial.Path) + "?<redacted>";
+                Trace.Line($"Url          : {tracedFullUrl}");
 
                 string path =
                     context.Request.Url.AbsolutePath;
@@ -171,7 +175,7 @@ namespace AVEVA_Nexus.Http
                 }
                 if (decision == PanelDecision.Forbidden)
                 {
-                    await WriteResponse(context, 403, new ApiResponse { Success = false, Error = "Forbidden host" });
+                    await WriteResponse(context, 403, new ApiResponse { Success = false, Error = "Forbidden" });
                     return;
                 }
                 if (decision == PanelDecision.Unauthorized)
@@ -196,8 +200,7 @@ namespace AVEVA_Nexus.Http
                 bool panelSession = decision == PanelDecision.Allowed;
                 if (panelSession && PanelPolicy.IsPanelPage(path))
                 {
-                    // The page itself is served by a later task.
-                    await WriteResponse(context, 404, new ApiResponse { Success = false, Error = "Panel page not available" });
+                    await WritePanelPage(context);
                     return;
                 }
 
@@ -322,6 +325,17 @@ namespace AVEVA_Nexus.Http
                     0,
                     buffer.Length);
 
+            context.Response.Close();
+        }
+
+        private async Task WritePanelPage(HttpListenerContext context)
+        {
+            byte[] buffer = PanelPage.Bytes();
+            context.Response.StatusCode = 200;
+            context.Response.ContentType = "text/html; charset=utf-8";
+            foreach (string[] h in PanelPage.Headers) context.Response.Headers[h[0]] = h[1];
+            context.Response.ContentLength64 = buffer.Length;
+            await context.Response.OutputStream.WriteAsync(buffer, 0, buffer.Length);
             context.Response.Close();
         }
 

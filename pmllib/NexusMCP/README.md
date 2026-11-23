@@ -46,6 +46,10 @@ Cualquiera de estas tres formas:
   estaba en marcha, por ejemplo arrancado por la macro del lanzador, solo aplica el modo.
 - **Parar:** para Nexus. Claude pierde el acceso y la sesión vuelve a solo lectura. Es `!!nexusstop()`. No
   guarda ni libera claims: si Claude ha modificado el modelo, pídele antes que haga `save_work`.
+- **Panel:** abre en el navegador el panel web de Nexus (permisos de escritura por base de datos, cambios sin
+  guardar, sesiones y actividad). Solo está activo con Nexus en marcha. Es `HostConfig.OpenPanel()`: crea un
+  enlace de un solo uso, válido 60 s, que el servidor cambia por una cookie de sesión; al parar Nexus los
+  permisos concedidos se borran. Necesita la DLL nueva.
 - **Actualizar:** vuelve a leer el estado. El panel también se actualiza solo después de cada acción. El
   mensaje del último resultado, o del último error, sale en la línea de debajo del modo.
 
