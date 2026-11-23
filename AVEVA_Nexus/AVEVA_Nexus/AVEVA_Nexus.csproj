@@ -95,6 +95,7 @@
     <Compile Include="Exceptions\VariableNotFoundException.cs" />
     <Compile Include="Http\RouteContext.cs" />
     <Compile Include="Http\CorsPolicy.cs" />
+    <Compile Include="Http\PanelAuth.cs" />
     <Compile Include="Http\Router.cs" />
     <Compile Include="Http\BatchRunner.cs" />
     <Compile Include="Http\JsonBody.cs" />
