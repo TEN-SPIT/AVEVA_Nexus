@@ -18,6 +18,7 @@ namespace AVEVA_Nexus.Http
         private readonly ElementController _element;
         private readonly SessionController _session;
         private readonly WorkController _work;
+        private readonly MonitorController _monitor;
         private readonly SandboxController _sandbox = new SandboxController();
 
         // Production path (SimpleHttpServer): each controller builds its services from Providers.Create(), as before.
@@ -27,6 +28,7 @@ namespace AVEVA_Nexus.Http
             _element = new ElementController();
             _session = new SessionController();
             _work = new WorkController();
+            _monitor = new MonitorController();
         }
 
         // Every controller and service shares the given provider (unit tests pass an in-memory one).
@@ -37,6 +39,7 @@ namespace AVEVA_Nexus.Http
             _element = new ElementController(provider);
             _session = new SessionController(provider);
             _work = new WorkController(provider);
+            _monitor = new MonitorController(provider);
         }
 
         //public object Route(RouteContext context)
@@ -158,6 +161,16 @@ namespace AVEVA_Nexus.Http
             {
                 RequireMethod(context, "POST");
                 return _work.Save(context.Body);
+            }
+
+            if (segments[1].Equals("Monitor", StringComparison.OrdinalIgnoreCase) &&
+                segments.Length >= 3 &&
+                segments[2].Equals("State", StringComparison.OrdinalIgnoreCase))
+            {
+                // Panel only: an MCP client has no business reading the live monitor.
+                if (!context.PanelSession) throw new NexusException("Panel session required", 401);
+                RequireMethod(context, "GET");
+                return _monitor.State();
             }
 
             if (segments[1].Equals("Sandbox", StringComparison.OrdinalIgnoreCase) && segments.Length >= 3)
