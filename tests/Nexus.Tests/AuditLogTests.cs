@@ -106,6 +106,17 @@ namespace Nexus.Tests
                     AuditLog.PathFor(n => n == "LOCALAPPDATA" ? @"C:\L" : null), "default");
             });
 
+            Program.Run("AuditLog_appends_while_another_process_holds_the_file_open", () => WithTempLog(path =>
+            {
+                using (var other = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                {
+                    AuditLog.Append(Entry("shared"));
+                }
+                var lines = File.ReadAllLines(path);
+                Check.Equal(1, lines.Length, "line written");
+                Check.Equal("shared", (string)JObject.Parse(lines[0])["tool"], "tool");
+            }));
+
             Program.Run("AuditLog_concurrent_appends_write_whole_lines", () => WithTempLog(path =>
             {
                 var threads = Enumerable.Range(0, 8).Select(t => new System.Threading.Thread(() =>

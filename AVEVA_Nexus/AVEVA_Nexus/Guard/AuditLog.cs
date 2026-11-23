@@ -75,7 +75,7 @@ namespace AVEVA_Nexus.Guard
                     string path = _path ?? PathFor(Environment.GetEnvironmentVariable);
                     string dir = Path.GetDirectoryName(path);
                     if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                    File.AppendAllText(path, ToJson(e) + "\n", new UTF8Encoding(false));
+                    WriteLine(path, new UTF8Encoding(false).GetBytes(ToJson(e) + "\n"));
                 }
                 catch (Exception ex)
                 {
@@ -91,6 +91,25 @@ namespace AVEVA_Nexus.Guard
                 var result = new List<AuditEntry>();
                 for (int i = Ring.Count - 1; i >= 0 && result.Count < max; i--) result.Add(Ring[i]);
                 return result;
+            }
+        }
+
+        // One Write call, shared read/write, so the Python MCP can append to the same file; retried on IOException.
+        static void WriteLine(string path, byte[] bytes)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    using (var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                        fs.Write(bytes, 0, bytes.Length);
+                    return;
+                }
+                catch (IOException)
+                {
+                    if (attempt >= 2) throw;
+                    System.Threading.Thread.Sleep(20);
+                }
             }
         }
 
