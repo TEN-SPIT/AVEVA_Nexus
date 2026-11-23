@@ -172,7 +172,7 @@ namespace Nexus.Tests
                     new[] { "GET", "/api/Element/Resolve" }, new[] { "POST", "/api/Element/Tree" },
                     new[] { "POST", "/api/Element/AttributeList" }, new[] { "POST", "/api/Element/Attribute" },
                     new[] { "GET", "/api/PML/Run" }, new[] { "GET", "/api/PML/Execute" },
-                    new[] { "POST", "/api/PML/Variable/string/TXT" }, new[] { "GET", "/api/Batch" },
+                    new[] { "POST", "/api/PML/Variable/string/TXT" }, new[] { "GET", "/api/Batch" }, new[] { "GET", "/api/Work/Save" },
                 };
                 foreach (var c in cases)
                 {

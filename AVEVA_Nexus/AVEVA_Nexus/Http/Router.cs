@@ -17,6 +17,7 @@ namespace AVEVA_Nexus.Http
         private readonly PmlController _pml;
         private readonly ElementController _element;
         private readonly SessionController _session;
+        private readonly WorkController _work;
         private readonly SandboxController _sandbox = new SandboxController();
 
         // Production path (SimpleHttpServer): each controller builds its services from Providers.Create(), as before.
@@ -25,6 +26,7 @@ namespace AVEVA_Nexus.Http
             _pml = new PmlController();
             _element = new ElementController();
             _session = new SessionController();
+            _work = new WorkController();
         }
 
         // Every controller and service shares the given provider (unit tests pass an in-memory one).
@@ -34,6 +36,7 @@ namespace AVEVA_Nexus.Http
             _pml = new PmlController(provider);
             _element = new ElementController(provider);
             _session = new SessionController(provider);
+            _work = new WorkController(provider);
         }
 
         //public object Route(RouteContext context)
@@ -147,6 +150,14 @@ namespace AVEVA_Nexus.Http
             {
                 RequireMethod(context, "GET");
                 return _session.Info();
+            }
+
+            if (segments[1].Equals("Work", StringComparison.OrdinalIgnoreCase) &&
+                segments.Length >= 3 &&
+                segments[2].Equals("Save", StringComparison.OrdinalIgnoreCase))
+            {
+                RequireMethod(context, "POST");
+                return _work.Save(context.Body);
             }
 
             if (segments[1].Equals("Sandbox", StringComparison.OrdinalIgnoreCase) && segments.Length >= 3)
