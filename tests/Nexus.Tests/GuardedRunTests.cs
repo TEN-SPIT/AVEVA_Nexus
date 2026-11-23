@@ -215,13 +215,17 @@ namespace Nexus.Tests
                 Check.Equal("refused", entries[1].Status, "refused");
             }));
 
-            Program.Run("GuardedExecute_a_violation_fails_the_call_with_403", () => Writable(() =>
+            Program.Run("GuardedExecute_a_violation_fails_the_call_with_409_and_says_changes_were_not_discarded", () => Writable(() =>
             {
                 var m = Model();
                 var svc = Service(m);
+                m.CurrentDbName = "B";
                 // Execute has no OnRun hook: raise the touch from inside the command
                 m.FailingLine = line => { m.Touch("B", "claim"); return false; };
-                Check.Equal(403, StatusOf(() => svc.Execute("!!a = 1"), "violation"), "status");
+                var ex = Check.Throws<NexusException>(() => svc.Execute("!!a = 1"), "violation");
+                Check.Equal(409, ex.StatusCode, "status");
+                Check.True(ex.Message.Contains("NOT discarded") && ex.Message.Contains("database B"), "message " + ex.Message);
+                Check.True(m.Parked, "parked");
                 Check.True(ReadOnlyMode.IsOn, "read-only");
                 Check.Equal("violation", AuditLog.Recent()[0].Status, "audit");
             }));
@@ -277,6 +281,66 @@ namespace Nexus.Tests
                 var r = Service(m, new FakeLogFiles { ReadThrows = true }).Run(Req("!!a = 1", true));
                 Check.True(r.Ok, "ok");
                 Check.True(r.Log != null && r.Log.StartsWith("(log not readable"), "message " + r.Log);
+            }));
+
+            Program.Run("GuardedRun_RunScript_throwing_after_a_blocked_touch_parks_and_audits_violation", () => Writable(() =>
+            {
+                var m = Model();
+                m.CurrentDbName = "B";
+                m.OnRun = () => { m.Touch("B", "claim"); throw new NexusException("E3D exploded", 500); };
+                var ex = Check.Throws<NexusException>(() => Service(m).Run(Req("!!a = 1")), "throws");
+                Check.Equal(409, ex.StatusCode, "status");
+                Check.True(ex.Message.Contains("E3D exploded") && ex.Message.Contains("B"), "message " + ex.Message);
+                Check.True(m.Parked, "parked");
+                Check.Equal("violation", AuditLog.Recent()[0].Status, "audit");
+                Check.True(ReadOnlyMode.IsOn, "read-only");
+            }));
+
+            Program.Run("GuardedRun_RunScript_throwing_without_violation_parks_and_audits_pml_errors", () => Writable(() =>
+            {
+                var m = Model();
+                m.CurrentDbName = "B";
+                m.OnRun = () => { throw new NexusException("E3D exploded", 500); };
+                var ex = Check.Throws<NexusException>(() => Service(m).Run(Req("!!a = 1")), "throws");
+                Check.Equal(500, ex.StatusCode, "original status");
+                Check.True(m.Parked, "parked");
+                Check.Equal("pml_errors", AuditLog.Recent()[0].Status, "audit");
+            }));
+
+            Program.Run("GuardedExecute_a_non_Nexus_exception_still_audits_parks_and_reports_violation", () => Writable(() =>
+            {
+                var m = Model();
+                m.CurrentDbName = "B";
+                m.FailingLine = line => { m.Touch("B", "claim"); throw new InvalidOperationException("raw"); };
+                var ex = Check.Throws<NexusException>(() => Service(m).Execute("!!a = 1"), "throws");
+                Check.Equal(409, ex.StatusCode, "status");
+                Check.True(m.Parked, "parked");
+                Check.Equal("violation", AuditLog.Recent()[0].Status, "audit");
+            }));
+
+            Program.Run("GuardedRun_a_scan_that_throws_is_a_403_refusal_and_nothing_runs", () => Writable(() =>
+            {
+                var m = Model();
+                var old = PmlService.Scanner;
+                try
+                {
+                    PmlService.Scanner = s => { throw new System.Text.RegularExpressions.RegexMatchTimeoutException(); };
+                    Check.Equal(403, StatusOf(() => Service(m).Run(Req("!!a = 1")), "scan"), "run");
+                    Check.Equal(403, StatusOf(() => Service(m).Execute("!!a = 1"), "scan"), "execute");
+                }
+                finally { PmlService.Scanner = old; }
+                Check.Equal(0, m.RunUnits.Count + m.Executed.Count, "nothing ran");
+                Check.Equal("refused", AuditLog.Recent()[0].Status, "audit");
+            }));
+
+            Program.Run("GuardedRun_read_only_is_rechecked_inside_the_gate", () => Writable(() =>
+            {
+                var m = Model();
+                var svc = Service(m);
+                ReadOnlyMode.SetWritable(false); // another run's violation switched Nexus to read-only
+                Check.Equal(403, StatusOf(() => svc.Run(Req("!!a = 1")), "run"), "run");
+                Check.Equal(403, StatusOf(() => svc.Execute("!!a = 1"), "execute"), "execute");
+                Check.Equal(0, m.RunUnits.Count + m.Executed.Count, "nothing ran");
             }));
         }
     }

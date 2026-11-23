@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 
+using AVEVA_Nexus.Config;
 using AVEVA_Nexus.Exceptions;
 using AVEVA_Nexus.Guard;
 using AVEVA_Nexus.Integration;
@@ -32,41 +33,47 @@ namespace AVEVA_Nexus.Services
 
         private const int MaxScriptLines = 500;
 
-        // Execute: one command, through the same guard pipeline as Run.
+        // Test seam: the scan that decides whether a script may run at all.
+        internal static Func<string, string> Scanner = PmlScan.Forbidden;
+
+        // Execute: one command, through the same guard pipeline as Run. Everything that depends on the model
+        // (read-only re-check, reference check, violation window, the command) happens inside one gate entry.
         public bool Execute(string command)
         {
-            GuardState snapshot = Precheck("pml_execute", command);
-            RunWatch.Window window = RunWatch.Current.Begin(snapshot);
-            bool ok = false;
-            NexusException failure = null;
-            try
+            return AvevaGate.Run(() =>
             {
-                ok = _provider.ExecuteCommand(command);
-            }
-            catch (NexusException ex)
-            {
-                failure = ex;
-            }
-            finally
-            {
-                window.Dispose();
-            }
-            ParkIfNeeded(new List<string>());
+                GuardState snapshot = Precheck("pml_execute", command);
+                bool ok = false;
+                Exception failure = null;
+                IList<Violation> violations;
+                using (RunWatch.Window window = RunWatch.Current.Begin(snapshot))
+                {
+                    try { ok = _provider.ExecuteCommand(command); }
+                    catch (Exception ex) { failure = ex; }
+                    violations = window.Violations;
+                }
+                var warnings = new List<string>();
+                ParkIfNeeded(warnings);
 
-            IList<Violation> violations = window.Violations;
-            if (violations.Count > 0)
-            {
-                string message = ViolationMessage(violations);
-                Audit("pml_execute", command, "violation", message);
-                throw new NexusException(message, 403);
-            }
-            if (failure != null)
-            {
-                Audit("pml_execute", command, "pml_errors", failure.Message);
-                throw failure;
-            }
-            Audit("pml_execute", command, ok ? "ok" : "pml_errors", null);
-            return ok;
+                if (violations.Count > 0)
+                {
+                    string message = "The command ran and changed " + DbList(violations) + ", which was not open for writing; its changes were NOT discarded. " +
+                        "Nexus is read-only until the violation is acknowledged in the panel." +
+                        (failure != null ? " The command also failed: " + failure.Message : "") +
+                        (warnings.Count > 0 ? " " + string.Join(" ", warnings) : "");
+                    Audit("pml_execute", command, "violation", message);
+                    throw new NexusException(message, 409);
+                }
+                if (failure != null)
+                {
+                    Audit("pml_execute", command, "pml_errors", failure.Message);
+                    var nex = failure as NexusException;
+                    if (nex != null) throw nex;
+                    throw new NexusException(failure.Message, 500);
+                }
+                Audit("pml_execute", command, ok ? "ok" : "pml_errors", null);
+                return ok;
+            });
         }
 
         public RunResult Run(RunRequest request)
@@ -87,6 +94,11 @@ namespace AVEVA_Nexus.Services
                 .Distinct()
                 .ToList();
 
+            return AvevaGate.Run(() => RunGuarded(request, units, names));
+        }
+
+        private RunResult RunGuarded(RunRequest request, List<ScriptUnit> units, List<string> names)
+        {
             GuardState snapshot = Precheck("run_pml", request.Script);
 
             // The log wrapper goes in only now: the scan refuses ALPHA LOG in user scripts.
@@ -116,23 +128,31 @@ namespace AVEVA_Nexus.Services
                 }
             }
 
-            RunWatch.Window window = RunWatch.Current.Begin(snapshot);
             RunResult result = null;
-            string failure = null;
-            try
+            Exception failure = null;
+            IList<Violation> violations;
+            using (RunWatch.Window window = RunWatch.Current.Begin(snapshot))
             {
-                result = _provider.RunScript(units, names);
+                try { result = _provider.RunScript(units, names); }
+                catch (Exception ex) { failure = ex; }
+                violations = window.Violations;
             }
-            catch (Exception ex)
+
+            if (failure != null)
             {
-                failure = ex.Message;
-                throw;
-            }
-            finally
-            {
-                window.Dispose();
-                if (failure != null) Audit("run_pml", request.Script, "pml_errors", failure);
-                if (logPath != null && result == null) { try { _logFiles.ReadAndDelete(logPath); } catch (Exception) { } }
+                if (logPath != null) { try { _logFiles.ReadAndDelete(logPath); } catch (Exception) { } }
+                var parkWarnings = new List<string>();
+                ParkIfNeeded(parkWarnings);
+                if (violations.Count > 0)
+                {
+                    string message = ViolationMessage(violations) + " The run also failed: " + failure.Message;
+                    Audit("run_pml", request.Script, "violation", message);
+                    throw new NexusException(message, 409);
+                }
+                Audit("run_pml", request.Script, "pml_errors", failure.Message);
+                var nex = failure as NexusException;
+                if (nex != null) throw nex;
+                throw new NexusException(failure.Message, 500);
             }
 
             if (logPath != null)
@@ -149,7 +169,7 @@ namespace AVEVA_Nexus.Services
             }
 
             ParkIfNeeded(result.Warnings);
-            result.Violations = window.Violations.ToList();
+            result.Violations = violations.ToList();
 
             string status = result.Violations.Count > 0 ? "violation" : result.Errors.Count > 0 || !result.Ok ? "pml_errors" : "ok";
             string detail = result.Violations.Count > 0 ? ViolationMessage(result.Violations)
@@ -158,16 +178,26 @@ namespace AVEVA_Nexus.Services
             return result;
         }
 
-        // Scan and reference check on a snapshot of the grants taken now. Any exception here is a refusal:
-        // a script is never run unchecked. Audits the refusal and throws NexusException.
+        private static string DbList(IList<Violation> violations)
+        {
+            return "database " + string.Join(", ", violations.Select(v => v.Db ?? "?").Distinct());
+        }
+
+        // Read-only re-check, scan and reference check on a snapshot of the grants taken now. Called inside the
+        // gate. Any exception in the checks is a refusal: a script is never run unchecked.
         private GuardState Precheck(string tool, string script)
         {
+            if (ReadOnlyMode.IsOn)
+            {
+                Audit(tool, script, "refused", ReadOnlyMode.BlockedMessage);
+                throw new NexusException(ReadOnlyMode.BlockedMessage, 403);
+            }
             GuardState snapshot = GuardState.Current.Clone();
             string refusal = null;
             int status = 403;
             try
             {
-                refusal = PmlScan.Forbidden(script);
+                refusal = Scanner(script);
             }
             catch (Exception)
             {

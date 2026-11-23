@@ -30,21 +30,19 @@ namespace AVEVA_Nexus.Guard
 
             public void Dispose()
             {
-                lock (Owner._lock)
-                {
-                    if (Owner._window == this) Owner._window = null;
-                }
+                lock (Owner._lock) { Owner._windows.Remove(this); }
             }
         }
 
         readonly object _lock = new object();
         readonly List<Violation> _all = new List<Violation>();
-        Window _window;
+        // Open windows (overlapping or nested ones are all kept; one ending never closes another).
+        readonly List<Window> _windows = new List<Window>();
 
         public Window Begin(GuardState snapshot)
         {
             var w = new Window { Owner = this, Snapshot = snapshot ?? new GuardState() };
-            lock (_lock) { _window = w; }
+            lock (_lock) { _windows.Add(w); }
             return w;
         }
 
@@ -65,7 +63,7 @@ namespace AVEVA_Nexus.Guard
 
         public void ResetForTests()
         {
-            lock (_lock) { _all.Clear(); _window = null; }
+            lock (_lock) { _all.Clear(); _windows.Clear(); }
         }
 
         public void OnTouch(string db, string kind)
@@ -75,21 +73,28 @@ namespace AVEVA_Nexus.Guard
                 bool violated = false;
                 lock (_lock)
                 {
-                    var w = _window;
-                    if (w == null) return;
-                    if (db != null && w.Snapshot.Has(db) && w.Snapshot.Get(db) == DbState.Write) return;
-                    var v = new Violation
+                    if (_windows.Count == 0) return;
+                    Violation v = null;
+                    // Judged against every open window (fail closed when windows overlap).
+                    foreach (var w in _windows)
                     {
-                        Utc = DateTime.UtcNow,
-                        Db = db,
-                        Kind = kind,
-                        Detail = "A script touched (" + kind + ") an element in database " + (db ?? "?") +
-                                 (db == "?" || db == null ? " (database unknown)" : ", which was not open for writing") + "."
-                    };
-                    w.Seen.Add(v);
-                    _all.Add(v);
-                    if (_all.Count > MaxKept) _all.RemoveRange(0, _all.Count - MaxKept);
-                    violated = true;
+                        if (db != null && w.Snapshot.Has(db) && w.Snapshot.Get(db) == DbState.Write) continue;
+                        if (v == null)
+                        {
+                            v = new Violation
+                            {
+                                Utc = DateTime.UtcNow,
+                                Db = db,
+                                Kind = kind,
+                                Detail = "A script touched (" + kind + ") an element in database " + (db ?? "?") +
+                                         (db == "?" || db == null ? " (database unknown)" : ", which was not open for writing") + "."
+                            };
+                            _all.Add(v);
+                            if (_all.Count > MaxKept) _all.RemoveRange(0, _all.Count - MaxKept);
+                        }
+                        w.Seen.Add(v);
+                    }
+                    violated = v != null;
                 }
                 if (violated) ReadOnlyMode.SetWritable(false);
             }
