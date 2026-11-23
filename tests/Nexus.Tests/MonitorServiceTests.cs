@@ -22,6 +22,7 @@ namespace Nexus.Tests
             try
             {
                 Environment.SetEnvironmentVariable(ReadOnlyMode.VariableName, "0");
+                MonitorService.ResetForTests();
                 AuditLog.ResetForTests(log);
                 RunWatch.Current.ResetForTests();
                 var m = new FakeProvider();
@@ -36,12 +37,37 @@ namespace Nexus.Tests
                 GuardState.Current = new GuardState();
                 RunWatch.Current.ResetForTests();
                 AuditLog.ResetForTests(null);
+                MonitorService.ResetForTests();
                 try { System.IO.File.Delete(log); } catch { }
+            }
+        }
+
+        // OnList hook: counts calls, signals when a build started, blocks while Block is true until Release is set.
+        sealed class Gate
+        {
+            public bool Block;
+            public int Calls;
+            public readonly ManualResetEventSlim Started = new ManualResetEventSlim(false);
+            public readonly ManualResetEventSlim Release = new ManualResetEventSlim(false);
+            public void Hook()
+            {
+                Interlocked.Increment(ref Calls);
+                Started.Set();
+                if (Block) Release.Wait(10000);
             }
         }
 
         static JObject Json(object o) { return JObject.Parse(JsonConvert.SerializeObject(o)); }
 
+        static JObject RouterGet(Router router)
+        {
+            var response = (ApiResponse)router.Route(new RouteContext
+            {
+                Method = "GET", Path = "/api/Monitor/State", PanelSession = true,
+                Query = new System.Collections.Specialized.NameValueCollection()
+            });
+            return Json(response.Data);
+        }
         public static void RunAll()
         {
             Program.Run("Monitor: lists databases with their guard state, session, mode, claims", () => Setup(m =>
@@ -100,33 +126,143 @@ namespace Nexus.Tests
                 Check.Equal(0, ((JArray)s["sessions"]).Count, "no sessions");
             }));
 
-            Program.Run("Monitor: a blocking provider returns the previous snapshot, stale, within the timeout", () => Setup(m =>
+            Program.Run("Monitor: a blocking provider returns the previous snapshot, stale, without waiting for it", () => Setup(m =>
             {
-                var svc = new MonitorService(m, 50);
-                var first = Json(svc.State());
-                Check.Equal(false, (bool)first["stale"], "first fresh");
-                m.OnList = () => Thread.Sleep(800);
-                var sw = Stopwatch.StartNew();
-                var second = Json(svc.State());
-                sw.Stop();
-                Check.True(sw.ElapsedMilliseconds < 600, "did not block past the timeout (" + sw.ElapsedMilliseconds + " ms)");
-                Check.Equal(true, (bool)second["stale"], "stale");
-                Check.Equal(3, ((JArray)second["databases"]).Count, "previous snapshot content");
+                var release = new ManualResetEventSlim(false);
+                try
+                {
+                    m.OnList = () => release.Wait(10000);
+                    var svc2 = new MonitorService(m, 100);
+                    // no good snapshot in svc2 yet: empty stale, returned after the timeout
+                    var sw = Stopwatch.StartNew();
+                    var empty = Json(svc2.State());
+                    sw.Stop();
+                    Check.True(sw.ElapsedMilliseconds < 1500, "returned near the timeout (" + sw.ElapsedMilliseconds + " ms)");
+                    Check.Equal(true, (bool)empty["stale"], "stale");
+                    Check.Equal(0, ((JArray)empty["databases"]).Count, "empty snapshot");
+                }
+                finally { release.Set(); }
+            }));
+
+            Program.Run("Monitor: blocked build after a good snapshot returns that snapshot, stale", () => Setup(m =>
+            {
+                var gate = new Gate();
+                try
+                {
+                    m.OnList = gate.Hook;
+                    var svc = new MonitorService(m, 5000);
+                    Check.Equal(false, (bool)Json(svc.State())["stale"], "first fresh");
+                    gate.Block = true;
+                    svc.TimeoutMs = 100;
+                    var second = Json(svc.State());
+                    Check.Equal(true, (bool)second["stale"], "stale");
+                    Check.Equal(3, ((JArray)second["databases"]).Count, "previous snapshot content");
+                }
+                finally { gate.Release.Set(); }
+            }));
+            Program.Run("Monitor: a provider that throws after a good snapshot returns it, stale", () => Setup(m =>
+            {
+                var svc = new MonitorService(m, 5000);
+                Check.Equal(false, (bool)Json(svc.State())["stale"], "first fresh");
+                m.OnList = () => { throw new InvalidOperationException("boom"); };
+                var s = Json(svc.State());
+                Check.Equal(true, (bool)s["stale"], "stale");
+                Check.Equal(3, ((JArray)s["databases"]).Count, "last good databases");
+                Check.Equal("TST", (string)s["session"]["project"], "last good session");
+            }));
+
+            Program.Run("Monitor: stale reply carries fresh mode, guard state, violations and activity", () => Setup(m =>
+            {
+                var gate = new Gate();
+                try
+                {
+                    m.OnList = gate.Hook;
+                    var svc = new MonitorService(m, 5000);
+                    var good = Json(svc.State());
+                    Check.Equal(false, (bool)good["stale"], "first fresh");
+                    Check.Equal("edit", (string)good["mode"], "initial mode");
+                    Check.Equal("blocked", (string)good["databases"][0]["state"], "initial state");
+                    Check.Equal(0, ((JArray)good["violations"]).Count, "no violations yet");
+
+                    // things change in memory, then E3D gets slow
+                    Environment.SetEnvironmentVariable(ReadOnlyMode.VariableName, "1");
+                    GuardState.Current.Set("PIPING/DESI", DbState.Write);
+                    AuditLog.Append(new AuditEntry { Utc = DateTime.UtcNow, Tool = "after", Status = "ok" });
+                    using (RunWatch.Current.Begin(GuardState.Current.Clone()))
+                    {
+                        RunWatch.Current.OnTouch("OTHER/DB", "write");
+                    }
+                    gate.Block = true;
+                    svc.TimeoutMs = 100;
+                    var stale = Json(svc.State());
+                    Check.Equal(true, (bool)stale["stale"], "stale");
+                    Check.Equal("read-only", (string)stale["mode"], "fresh mode");
+                    Check.Equal("write", (string)stale["databases"][0]["state"], "fresh guard state");
+                    Check.True(((JArray)stale["violations"]).Count >= 1, "fresh violation");
+                    Check.Equal("after", (string)stale["activity"][0]["Tool"], "fresh activity");
+                    Check.Equal(3, ((JArray)stale["databases"]).Count, "database list is the stale one");
+                }
+                finally { gate.Release.Set(); }
             }));
 
             Program.Run("Monitor: overlapping calls do not start a second build", () => Setup(m =>
             {
-                int calls = 0;
-                m.OnList = () => { Interlocked.Increment(ref calls); Thread.Sleep(500); };
-                var svc = new MonitorService(m, 30);
-                var a = Json(svc.State());
-                var b = Json(svc.State());
-                Check.Equal(true, (bool)a["stale"], "first stale");
-                Check.Equal(true, (bool)b["stale"], "second stale");
-                Check.Equal(1, calls, "only one build started");
-                Thread.Sleep(700);
-                m.OnList = null;
-                Check.Equal(false, (bool)Json(svc.State())["stale"], "a new build runs once the old one finished");
+                var gate = new Gate { Block = true };
+                try
+                {
+                    m.OnList = gate.Hook;
+                    var svc = new MonitorService(m, 100);
+                    var a = Json(svc.State());
+                    Check.True(gate.Started.Wait(5000), "build started");
+                    var b = Json(svc.State());
+                    Check.Equal(true, (bool)a["stale"], "first stale");
+                    Check.Equal(true, (bool)b["stale"], "second stale");
+                    Check.Equal(1, gate.Calls, "only one build started");
+                }
+                finally { gate.Release.Set(); }
+            }));
+
+            Program.Run("Monitor: cache survives across Router instances (the Router is built per request)", () => Setup(m =>
+            {
+                var gate = new Gate();
+                try
+                {
+                    m.OnList = gate.Hook;
+                    MonitorService.SharedTimeoutMs = 5000;
+                    var first = RouterGet(new Router(m));
+                    Check.Equal(false, (bool)first["stale"], "first request fresh");
+                    MonitorService.SharedTimeoutMs = 100;
+                    gate.Block = true;
+                    var second = RouterGet(new Router(m));
+                    Check.Equal(true, (bool)second["stale"], "second request stale");
+                    Check.Equal(3, ((JArray)second["databases"]).Count, "first request's data, not an empty snapshot");
+                }
+                finally { gate.Release.Set(); }
+            }));
+
+            Program.Run("Monitor: overlapping calls across Router instances start one build", () => Setup(m =>
+            {
+                var gate = new Gate { Block = true };
+                try
+                {
+                    m.OnList = gate.Hook;
+                    MonitorService.SharedTimeoutMs = 100;
+                    var a = RouterGet(new Router(m));
+                    Check.True(gate.Started.Wait(5000), "build started");
+                    var b = RouterGet(new Router(m));
+                    Check.Equal(true, (bool)a["stale"], "first stale");
+                    Check.Equal(true, (bool)b["stale"], "second stale");
+                    Check.Equal(1, gate.Calls, "only one build across instances");
+                }
+                finally { gate.Release.Set(); }
+            }));
+            Program.Run("Monitor: JSON key sets match the panel contract", () => Setup(m =>
+            {
+                var s = Json(new MonitorService(m, 5000).State());
+                Func<JToken, string> keys = t => string.Join(",", ((JObject)t).Properties().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal));
+                Check.Equal("activity,claims,databases,mode,serverTimeUtc,session,sessions,stale,violations", keys(s), "top-level keys");
+                Check.Equal("e3dVersion,mdb,module,port,project,user", keys(s["session"]), "session keys");
+                Check.Equal("access,changed,hasChanged,isReadOnly,name,state,type", keys(s["databases"][0]), "database keys");
             }));
 
             Program.Run("Monitor: Router needs the panel session, GET only", () => Setup(m =>

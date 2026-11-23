@@ -31,6 +31,8 @@ namespace AVEVA_Nexus.Services
         [JsonProperty("state")] public string State { get; set; }
         [JsonProperty("hasChanged")] public bool HasChanged { get; set; }
         [JsonProperty("changed")] public string[] Changed { get; set; }
+
+        public MonitorDatabase Clone() { return (MonitorDatabase)MemberwiseClone(); }
     }
 
     // What the panel page shows (GET /api/Monitor/State).
@@ -62,17 +64,32 @@ namespace AVEVA_Nexus.Services
         public const int DefaultTimeoutMs = 1500;
 
         readonly IAvevaProvider _provider;
-        readonly int _timeoutMs;
-        readonly object _lock = new object();
-        MonitorSnapshot _last;
-        Task _building;
+        int _timeoutMs;
+        // Process-wide: the Router is built per HTTP request, so the cache and the in-flight build must outlive it.
+        static readonly object _lock = new object();
+        static MonitorSnapshot _last;
+        static Task _building;
+        static int _generation;
+        static int _sharedTimeoutMs = DefaultTimeoutMs;
+
+        // Timeout used by services created without an explicit one (the Router's). Tests lower it.
+        public static int SharedTimeoutMs { get { return _sharedTimeoutMs; } set { _sharedTimeoutMs = value; } }
+
+        // Clean slate for tests: forgets the cache and the in-flight build (its late result is discarded).
+        public static void ResetForTests()
+        {
+            lock (_lock) { _generation++; _last = null; _building = null; _sharedTimeoutMs = DefaultTimeoutMs; }
+        }
+
+        // How long State() waits for a build (tests lower it only after the success path has run).
+        public int TimeoutMs { get { return _timeoutMs > 0 ? _timeoutMs : _sharedTimeoutMs; } set { _timeoutMs = value; } }
 
         public MonitorService() : this(Providers.Create()) { }
 
-        public MonitorService(IAvevaProvider provider, int timeoutMs = DefaultTimeoutMs)
+        public MonitorService(IAvevaProvider provider, int timeoutMs = 0)
         {
             _provider = provider;
-            _timeoutMs = timeoutMs;
+            _timeoutMs = timeoutMs;  // 0: use SharedTimeoutMs
         }
 
         public object State()
@@ -81,10 +98,11 @@ namespace AVEVA_Nexus.Services
             lock (_lock)
             {
                 if (_building != null && !_building.IsCompleted) return Stale();
+                int generation = _generation;
                 build = Task.Run(() =>
                 {
                     MonitorSnapshot snapshot = Build();
-                    lock (_lock) { _last = snapshot; }   // a build that finishes late still refreshes the cache
+                    lock (_lock) { if (generation == _generation) _last = snapshot; }   // a build that finishes late still refreshes the cache
                     return snapshot;
                 });
                 _building = build;
@@ -92,7 +110,7 @@ namespace AVEVA_Nexus.Services
 
             try
             {
-                if (build.Wait(_timeoutMs)) return build.Result.CopyWithStale(false);
+                if (build.Wait(TimeoutMs)) return build.Result.CopyWithStale(false);
             }
             catch (Exception)
             {
@@ -101,20 +119,28 @@ namespace AVEVA_Nexus.Services
             return Stale();
         }
 
+        // Last good snapshot (or an empty one) with everything that lives in memory refreshed: mode, guard states,
+        // violations, activity and time. Session, database list, claims and sessions are the stale part.
         object Stale()
         {
-            lock (_lock)
+            MonitorSnapshot last;
+            lock (_lock) { last = _last; }
+            MonitorSnapshot copy = last == null ? new MonitorSnapshot { Session = new MonitorSession() } : last.CopyWithStale(true);
+            copy.Stale = true;
+            copy.Mode = ReadOnlyMode.IsOn ? "read-only" : "edit";
+            copy.ServerTimeUtc = DateTime.UtcNow.ToString("o");
+            copy.Activity = new List<AuditEntry>(AuditLog.Recent(50));
+            copy.Violations = new List<Violation>(RunWatch.Current.All());
+            var states = GuardState.Current.Snapshot().ToDictionary(kv => kv.Key, kv => kv.Value);
+            copy.Databases = copy.Databases.Select(d =>
             {
-                MonitorSnapshot last = _last ?? new MonitorSnapshot
-                {
-                    Mode = ReadOnlyMode.IsOn ? "read-only" : "edit",
-                    Session = new MonitorSession(),
-                    ServerTimeUtc = DateTime.UtcNow.ToString("o")
-                };
-                return last.CopyWithStale(true);
-            }
+                DbState st;
+                var fresh = d.Clone();
+                if (d.Name != null && states.TryGetValue(d.Name, out st)) fresh.State = st.ToString().ToLowerInvariant();
+                return fresh;
+            }).ToList();
+            return copy;
         }
-
         MonitorSnapshot Build()
         {
             SessionInfo info = _provider.GetSessionInfo() ?? new SessionInfo();
