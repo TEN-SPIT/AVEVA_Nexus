@@ -18,8 +18,11 @@ PML_GUIDE = """\
   Local `!x` variables do not survive between lines/units. A missing variable comes back null.
 - Do not use `_` in variable names: `!!r_root` is read as `!!r` (verified on E3D 3.1).
 - On a graphical E3D do not put `@` in `$P` text: `$P @@0` prints just `@` (verified on E3D 3.1).
-- Blocked while Nexus is read-only (the default): check `session_info`, then `start_e3d` with
-  `writable=true` only on a test project and only if the user allows it.
+- Blocked while Nexus is read-only (the default): check `session_info`. A write needs a graphical
+  E3D session where the person has switched Nexus to writable and granted Write on a database in the
+  Nexus panel. A headless session has no panel, so no database can be granted there: headless
+  editing is not available until the headless mode is redesigned. Ask the person; never try to
+  work around a refusal.
 - `define function/method/object/form` cannot be typed in run_pml: write them with `save_pml`
   (name must start with `mcp`), run `PML REHASH` once for a NEW file, then call them with
   `call_pml_function` or from run_pml. Never `PML REHASH ALL` (refused: it rewrites shared
@@ -69,11 +72,17 @@ requests; when Nexus refuses one, you get its message unchanged. Read it, it say
    the MCP. The person chooses, per session and per database, what may be written. Never ask for a
    database to be opened on a production project without their say-so, and do not try to get
    around a refusal.
-2. **Read-only by default.** Nexus starts read-only. A writable session needs
-   `start_e3d(writable=true)` AND the project listed in `NEXUS_WRITABLE_PROJECTS`.
-3. **Saving.** `save_work(db)` is the only way to commit: Nexus saves ONE database and releases the
-   claims. Changes in other databases stay unsaved and vanish when the session stops. Tell the user
-   which database you save and why, before calling it.
+2. **Read-only by default.** Nexus starts read-only. Writing needs the person, in the panel of a
+   graphical session: they switch Nexus to writable and grant Write per database. A headless session
+   has no panel, so no database can be granted Write there (headless editing is not available until
+   the headless mode is redesigned). The guard detects a write outside the granted databases and
+   locks Nexus to read-only, but it does not undo it: the changes stay in the session until the
+   person discards them in the panel.
+3. **Saving.** `save_work(db)` is the only way to commit: Nexus saves ONE database and releases ALL
+   the claims of the session. The save commits every unsaved edit in that database, including the
+   person's own manual edits, and releasing the claims also covers the person's claimed elements.
+   Changes in other databases stay unsaved and vanish when the session stops. Tell the user which
+   database you save and why, before calling it.
 4. **Scripts.** `run_pml`, `pml_eval`, `call_pml_function` and the content of `save_pml` are checked
    by Nexus before they run (for example `SAVEWORK`, macros, command expansion, file I/O and
    references to databases that are not open for writing are refused). `run_pml` returns the real

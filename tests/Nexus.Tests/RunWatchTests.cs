@@ -23,17 +23,46 @@ namespace Nexus.Tests
             try
             {
                 Environment.SetEnvironmentVariable(ReadOnlyMode.VariableName, "0");
+                GuardState.Current = State(true);   // live state: A and B are Write
                 body();
             }
             finally
             {
                 Environment.SetEnvironmentVariable(ReadOnlyMode.VariableName, old);
                 RunWatch.Current.ResetForTests();
+                GuardState.Current = new GuardState();
             }
         }
 
         public static void RunAll()
         {
+            Program.Run("RunWatch_live_revoke_mid_run_is_a_violation", () => Isolated(() =>
+            {
+                var w = RunWatch.Current;
+                w.ResetForTests();
+                var win = w.Begin(State(false));                 // snapshot: A is Write
+                w.OnTouch("A", "change");
+                Check.Equal(0, win.Violations.Count, "A is Write live and in the snapshot");
+                GuardState.Current.Set("A", DbState.Blocked);    // revoked in the panel mid-run
+                w.OnTouch("A", "change");
+                Check.Equal(1, win.Violations.Count, "revoked live -> violation");
+                win.Dispose();
+            }));
+
+            Program.Run("RunWatch_IsRunActive_follows_open_windows", () => Isolated(() =>
+            {
+                var w = RunWatch.Current;
+                w.ResetForTests();
+                Check.True(!w.IsRunActive, "idle");
+                var a = w.Begin(State(false));
+                var b = w.Begin(State(false));
+                Check.True(w.IsRunActive, "open");
+                a.Dispose();
+                Check.True(w.IsRunActive, "one still open");
+                b.Dispose();
+                Check.True(!w.IsRunActive, "closed");
+            }));
+
             Program.Run("RunWatch_interleaved_windows_each_keep_their_own_touches", () => Isolated(() =>
             {
                 var w = RunWatch.Current;

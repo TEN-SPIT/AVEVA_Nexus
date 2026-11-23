@@ -66,6 +66,9 @@ namespace AVEVA_Nexus.Guard
         public static void Append(AuditEntry e)
         {
             if (e == null) return;
+            // Cut before the entry goes into the ring: the ring must never pin whole scripts in memory.
+            e.ScriptHead = Cut(e.ScriptHead, HeadChars);
+            e.Detail = Cut(e.Detail, DetailChars);
             lock (Gate)
             {
                 Ring.Add(e);

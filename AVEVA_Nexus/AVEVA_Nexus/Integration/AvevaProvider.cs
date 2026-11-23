@@ -698,44 +698,67 @@ namespace AVEVA_Nexus.Integration
         private static readonly object ListenerLock = new object();
         private static Action<string, string> _onTouch;
         private static Action _onMdbChanged;
-        private static bool _touchSubscribed, _mdbSubscribed;
+        private static bool _claimSubscribed, _changesSubscribed, _mdbSubscribed;
 
-        // Subscribes once per process; later calls only replace the callback. The handlers run on the thread E3D
-        // raised the event on and read the element directly, NOT through AvevaGate: taking the gate there could
-        // deadlock a graphical session (the gate holder waits for the interface thread, which waits for the gate).
+        // True only after BOTH E3D events (claim and change) were subscribed.
+        public bool TouchEventsActive
+        {
+            get { lock (ListenerLock) { return _claimSubscribed && _changesSubscribed; } }
+        }
+
+        // Subscribes once per process; later calls only replace the callback, and retry a subscription that failed
+        // before (each event has its own flag, so a retry never adds a handler twice). It runs inside AvevaGate
+        // (E3D's thread rules). TouchEventsActive is true only when both += succeeded; PmlService refuses writable
+        // runs meanwhile. The handlers run on the thread E3D raised the event on and read the element directly,
+        // NOT through AvevaGate: taking the gate there could deadlock a graphical session (the gate holder waits
+        // for the interface thread, which waits for the gate).
         // UNVERIFIED live in E3D 3.1 (Task 1/13 spike)
         public void SetTouchListener(Action<string, string> onTouch)
         {
             lock (ListenerLock)
             {
                 _onTouch = onTouch;
-                if (_touchSubscribed) return;
-                _touchSubscribed = true;
+                if (_claimSubscribed && _changesSubscribed) return;
             }
-            DatabaseService.Claim += (sender, e) =>
+            AvevaGate.Run(() =>
             {
-                try
+                lock (ListenerLock)
                 {
-                    var callback = _onTouch;
-                    if (callback == null) return;
-                    // "?" when the database cannot be resolved: the run watch treats it as a violation (fail closed)
-                    string db = e.Element == null ? null : TouchedDb(e.Element);
-                    callback(db ?? "?", "claim");
+                    if (!_claimSubscribed)
+                    {
+                        DatabaseService.Claim += (sender, e) =>
+                        {
+                            try
+                            {
+                                var callback = _onTouch;
+                                if (callback == null) return;
+                                // "?" when the database cannot be resolved: the run watch treats it as a violation (fail closed)
+                                string db = e.Element == null ? null : TouchedDb(e.Element);
+                                callback(db ?? "?", "claim");
+                            }
+                            catch (Exception ex) { Logging.NexusLogger.Error(ex); }
+                        };
+                        _claimSubscribed = true;
+                    }
+                    if (!_changesSubscribed)
+                    {
+                        DatabaseService.Changes += (sender, e) =>
+                        {
+                            try
+                            {
+                                var callback = _onTouch;
+                                if (callback == null || e.ChangeList == null) return;
+                                // "?" for an element whose database cannot be resolved (fail closed in the run watch)
+                                foreach (string db in ChangedElementsOf(e.ChangeList).Select(el => TouchedDb(el) ?? "?").Distinct())
+                                    callback(db, "change");
+                            }
+                            catch (Exception ex) { Logging.NexusLogger.Error(ex); }
+                        };
+                        _changesSubscribed = true;
+                    }
+                    return true;
                 }
-                catch (Exception ex) { Logging.NexusLogger.Error(ex); }
-            };
-            DatabaseService.Changes += (sender, e) =>
-            {
-                try
-                {
-                    var callback = _onTouch;
-                    if (callback == null || e.ChangeList == null) return;
-                    // "?" for an element whose database cannot be resolved (fail closed in the run watch)
-                    foreach (string db in ChangedElementsOf(e.ChangeList).Select(el => TouchedDb(el) ?? "?").Distinct())
-                        callback(db, "change");
-                }
-                catch (Exception ex) { Logging.NexusLogger.Error(ex); }
-            };
+            });
         }
 
         // UNVERIFIED live in E3D 3.1 (Task 1/13 spike)

@@ -24,12 +24,14 @@ namespace AVEVA_Nexus.Config
 
         [PMLNetCallable()]
         public void SetPrefix(string prefix = "http://localhost:5000/") {
+            AVEVA_Nexus.Guard.HostConfigGuard.EnsureOutsideRun("SetPrefix");
             SimpleHttpServer.Prefix = prefix;
         }
 
         [PMLNetCallable()]
         public void Start()
         {
+            AVEVA_Nexus.Guard.HostConfigGuard.EnsureOutsideRun("Start");
             // PML calls this on E3D's interface thread. In a graphical session capture its context so that
             // every E3D call is run there (see AvevaGate). Headless sessions have no context: unchanged.
             // ON by default when a context exists: in a graphical E3D, running model writes from a background
@@ -61,6 +63,7 @@ namespace AVEVA_Nexus.Config
         [PMLNetCallable()]
         public void Stop()
         {
+            AVEVA_Nexus.Guard.HostConfigGuard.EnsureOutsideRun("Stop");
             // Permissions die with the Nexus session even if stopping the listener throws: nothing stays granted,
             // the panel's cookies are void, and the next Start re-reads the databases.
             AVEVA_Nexus.Guard.GuardStartup.StopSession(
@@ -80,6 +83,9 @@ namespace AVEVA_Nexus.Config
         [PMLNetCallable()]
         public void SetWritable(bool writable)
         {
+            // SetWritable(false) is always allowed. Becoming writable is for the human's UI only (a script reaches
+            // this object through the PML global !!nexusHost) and never while a violation is unacknowledged.
+            if (writable) AVEVA_Nexus.Guard.HostConfigGuard.EnsureCanBecomeWritable();
             ReadOnlyMode.SetWritable(writable);
         }
 
@@ -103,6 +109,7 @@ namespace AVEVA_Nexus.Config
         [PMLNetCallable()]
         public void OpenPanel()
         {
+            AVEVA_Nexus.Guard.HostConfigGuard.EnsureOutsideRun("OpenPanel");
             string nonce = SimpleHttpServer.Panel.IssueNonce(DateTime.UtcNow);
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
                 SimpleHttpServer.Prefix + "panel?nonce=" + nonce) { UseShellExecute = true });

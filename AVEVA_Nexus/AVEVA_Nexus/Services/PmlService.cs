@@ -27,8 +27,10 @@ namespace AVEVA_Nexus.Services
         {
             _provider = provider;
             _logFiles = logFiles;
-            // Idempotent: the provider only keeps the latest callback. OnTouch never throws.
-            _provider.SetTouchListener(RunWatch.Current.OnTouch);
+            // Idempotent: the provider only keeps the latest callback. OnTouch never throws. A failure here is not
+            // fatal: Precheck tries again and refuses writable runs while the events are not active.
+            try { _provider.SetTouchListener(RunWatch.Current.OnTouch); }
+            catch (Exception ex) { try { AVEVA_Nexus.Logging.NexusLogger.Error(ex); } catch (Exception) { } }
         }
 
         private const int MaxScriptLines = 500;
@@ -42,7 +44,8 @@ namespace AVEVA_Nexus.Services
         {
             return AvevaGate.Run(() =>
             {
-                GuardState snapshot = Precheck("pml_execute", command);
+                var warnings = new List<string>();
+                GuardState snapshot = Precheck("pml_execute", command, warnings);
                 bool ok = false;
                 Exception failure = null;
                 IList<Violation> violations;
@@ -53,7 +56,6 @@ namespace AVEVA_Nexus.Services
                     catch (Exception ex) { failure = ex; }
                     violations = window.Violations;
                 }
-                var warnings = new List<string>();
                 ParkIfNeeded(warnings);
 
                 if (violations.Count > 0)
@@ -100,7 +102,8 @@ namespace AVEVA_Nexus.Services
 
         private RunResult RunGuarded(RunRequest request, List<ScriptUnit> units, List<string> names)
         {
-            GuardState snapshot = Precheck("run_pml", request.Script);
+            var preWarnings = new List<string>();
+            GuardState snapshot = Precheck("run_pml", request.Script, preWarnings);
 
             // The log wrapper goes in only now: the scan refuses ALPHA LOG in user scripts.
             string logPath = null;
@@ -170,6 +173,7 @@ namespace AVEVA_Nexus.Services
                 result.Log = logNote;
             }
 
+            result.Warnings.InsertRange(0, preWarnings);
             ParkIfNeeded(result.Warnings);
             result.Violations = violations.ToList();
 
@@ -187,12 +191,26 @@ namespace AVEVA_Nexus.Services
 
         // Read-only re-check, scan and reference check on a snapshot of the grants taken now. Called inside the
         // gate. Any exception in the checks is a refusal: a script is never run unchecked.
-        private GuardState Precheck(string tool, string script)
+        private GuardState Precheck(string tool, string script, List<string> warnings)
         {
             if (ReadOnlyMode.IsOn)
             {
                 Audit(tool, script, "refused", ReadOnlyMode.BlockedMessage);
                 throw new NexusException(ReadOnlyMode.BlockedMessage, 403);
+            }
+            // Without the E3D claim/change events there is no backstop: no writable run.
+            bool eventsActive = false;
+            try
+            {
+                if (!_provider.TouchEventsActive) _provider.SetTouchListener(RunWatch.Current.OnTouch);
+                eventsActive = _provider.TouchEventsActive;
+            }
+            catch (Exception ex) { try { AVEVA_Nexus.Logging.NexusLogger.Error(ex); } catch (Exception) { } }
+            if (!eventsActive)
+            {
+                const string noEvents = "E3D change/claim events are not active; writable runs are blocked";
+                Audit(tool, script, "refused", noEvents);
+                throw new NexusException(noEvents, 503);
             }
             GuardState snapshot = GuardState.Current.Clone();
             string refusal = null;
@@ -221,6 +239,23 @@ namespace AVEVA_Nexus.Services
             {
                 Audit(tool, script, "refused", refusal);
                 throw new NexusException(refusal, status);
+            }
+            // The element the person has selected (CE) is an implicit reference nobody checked: before the run
+            // starts, move off it unless it lives in a database open for writing.
+            try
+            {
+                string current = _provider.CurrentDb();
+                if (current == null || !snapshot.Has(current) || snapshot.Get(current) != DbState.Write)
+                {
+                    _provider.ParkAtWorld();
+                    warnings.Add("The selected element was in a database not open for writing; moved to WORLD before running.");
+                }
+            }
+            catch (Exception ex)
+            {
+                string msg = "Cannot check or move off the selected element, so the script is refused: " + ex.Message;
+                Audit(tool, script, "refused", msg);
+                throw new NexusException(msg, 500);
             }
             return snapshot;
         }

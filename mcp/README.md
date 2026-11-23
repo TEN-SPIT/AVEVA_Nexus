@@ -152,8 +152,13 @@ is then flagged `truncated`. An attribute a type does not have skips that check 
 | `NEXUS_AUDIT_LOG` | `%LOCALAPPDATA%\NexusMCP\audit.jsonl` | Append-only audit trail (see Security model) |
 
 ## Security model
-- Nexus starts **read-only** and blocks `PML/Execute` and `PML/Run`. Writing needs `writable=true`
-  **and** the project listed in `NEXUS_WRITABLE_PROJECTS`; use a test MDB, never production.
+- Nexus starts **read-only** and blocks `PML/Execute` and `PML/Run`. Writing is decided by the person
+  in the Nexus panel of a graphical session (writable switch plus Write per database); use a test MDB,
+  never production. A headless session (`start_e3d`) has no panel, so no database can be granted Write
+  there: headless editing is not available until the headless mode is redesigned (`writable=true` and
+  `NEXUS_WRITABLE_PROJECTS` only affect how that session is launched). The guard detects and locks, it
+  does not undo: a write outside the granted databases switches Nexus to read-only and stays in the
+  session until the person discards it in the panel.
 - **Permissions (Nexus, not the MCP).** (Full description, routes and limits: [../docs/guard-and-panel.md](../docs/guard-and-panel.md).) All rules live in Nexus. The person grants what a session may
   write, per database, in the Nexus panel; the MCP has no database lists and no guard of its own.
   `run_pml`, `pml_eval`, `call_pml_function`, `save_work`, `save_pml`, `delete_pml` and `list_pml`
@@ -162,7 +167,9 @@ is then flagged `truncated`. An attribute a type does not have skips that check 
   `save_work` may commit.
 - **Claims.** In a `MULTIWRITE` database whatever a session creates or edits stays claimed by it, and
   `SAVEWORK` does not release it. Nexus therefore releases ALL the session's claims right after a save
-  (`ReleaseAll`; the answer always says `claimsReleased: true`), and `stop_e3d` refuses to kill a session that still holds claims, because
+  (`ReleaseAll`; the answer always says `claimsReleased: true`). `save_work(db)` commits every unsaved
+  edit in that database, the person's own manual edits included, and the release also covers the
+  person's claimed elements, and `stop_e3d` refuses to kill a session that still holds claims, because
   that leaves orphan claims nobody else can edit until an administrator releases them. `force=true`
   overrides it.
 - **Fail closed.** `stop_e3d` refuses when the claim list cannot be read (unknown is not "none"),

@@ -42,6 +42,9 @@ namespace AVEVA_Nexus.Scripts
         static readonly Regex MdbSwitch = Rx(StatementStart + @"mdb\s+\S");
         static readonly Regex AddRemoveDb = Rx(StatementStart + @"(?:add|remove)\s+db\b");
         static readonly Regex DeleteHigh = Rx(StatementStart + @"delete\s+(?:site|zone|world)\b");
+        // Nexus's own control object (!!nexusHost / object HostConfig) and OS command execution (SYSCOM).
+        static readonly Regex HostObject = Rx(@"\b(?:nexushost|hostconfig)\b");
+        static readonly Regex SysCom = Rx(StatementStart + @"syscom\b");
         static readonly Regex DeleteAny = Rx(StatementStart + @"delete\b");
 
         // dbrefs (=123/45) and element names (/NAME). A name must not be glued to a word, so 5/6 is not a name.
@@ -97,6 +100,10 @@ namespace AVEVA_Nexus.Scripts
                     return "Defining synonyms ($S) is not allowed: a synonym can hide a command this server cannot check.";
                 if (ExpandCmd.IsMatch(line))
                     return "Running a command built from a variable ($!x / $!!x as a statement) is not allowed: it cannot be checked.";
+                if (HostObject.IsMatch(line))
+                    return "Nexus's own control object (nexusHost / HostConfig) is not allowed in scripts: only the person using the E3D interface can change what Nexus may do.";
+                if (SysCom.IsMatch(line))
+                    return "SYSCOM (running operating system commands) is not allowed.";
                 if (FileIo.IsMatch(line))
                     return "File input/output (object FILE, .open/.writefile ...) is not allowed in writable runs.";
                 if (RehashAll.IsMatch(line))

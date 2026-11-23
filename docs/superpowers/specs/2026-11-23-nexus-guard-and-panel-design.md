@@ -95,7 +95,7 @@ never writable by default); everything else starts BLOCKED.
    to read-only until the human acknowledges in the panel. Changes already made are NOT discarded automatically
    (anti-goal: never touch the human's work); the panel offers "Discard changes in DB X" as a human action.
 3. **Commit gate.** `POST /api/Work/Save {db}`: only a WRITE database; runs the save and releases claims
-   (today: `SAVEWORK <db>` then `UNCLAIM ALL`; the builder may use `MDB.SaveWork(Db[])`/`ReleaseAll` if verified).
+   (today: `SAVEWORK <db>` then `UNCLAIM ALL`, implemented in Nexus as `MDB.SaveWork` + `ReleaseAll`; the builder may use `MDB.SaveWork(Db[])`/`ReleaseAll` if verified).
    `SAVEWORK` inside scripts stays refused. Panel shows a Save button per DB with pending changes.
 4. **Sandbox.** `save_pml`/`delete_pml`/`list_pml` move to `POST/GET /api/Sandbox/*` with the same rules as today
    (fixed folder, validated names, 100 KB, same scan on the content). They must move in this project: a function

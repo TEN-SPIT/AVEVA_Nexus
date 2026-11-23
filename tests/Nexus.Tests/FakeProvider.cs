@@ -384,7 +384,9 @@ namespace Nexus.Tests
 
         public string CurrentDb() { return CurrentDbName; }
         public void ParkAtWorld() { Parked = true; }
-        public void SaveWork(string db) { Saved.Add(db); }
+        // Runs at the start of SaveWork (a test can check what is held at that moment).
+        public Action OnSave { get; set; }
+        public void SaveWork(string db) { if (OnSave != null) OnSave(); Saved.Add(db); }
         public void DiscardChanges(string db) { Discarded.Add(db); }
         public string[] ClaimedRefs() { return Claimed.ToArray(); }
 
@@ -394,7 +396,18 @@ namespace Nexus.Tests
             return Changed.TryGetValue(db, out refs) ? refs : null;
         }
 
-        public void SetTouchListener(Action<string, string> onTouch) { _onTouch = onTouch; }
+        // Test hooks for the event backstop: settable state, a registration counter and "subscribing heals it".
+        public bool TouchEventsActiveValue { get; set; } = true;
+        public bool HealOnListen { get; set; }
+        public int TouchListenerRegistrations { get; private set; }
+        public bool TouchEventsActive { get { return TouchEventsActiveValue; } }
+
+        public void SetTouchListener(Action<string, string> onTouch)
+        {
+            _onTouch = onTouch;
+            TouchListenerRegistrations++;
+            if (HealOnListen) TouchEventsActiveValue = true;
+        }
         public void SetMdbListener(Action onMdbChanged) { _onMdb = onMdbChanged; MdbListenerRegistrations++; }
     }
 }

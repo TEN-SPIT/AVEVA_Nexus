@@ -46,6 +46,12 @@ namespace AVEVA_Nexus.Guard
             return w;
         }
 
+        // True while ANY window is open, i.e. while a Nexus run (PML/Run or PML/Execute) is executing.
+        public bool IsRunActive
+        {
+            get { lock (_lock) { return _windows.Count > 0; } }
+        }
+
         public IList<Violation> Pending()
         {
             lock (_lock) { return _all.Where(v => !v.Acknowledged).ToList(); }
@@ -89,7 +95,10 @@ namespace AVEVA_Nexus.Guard
                     // Judged against every open window (fail closed when windows overlap).
                     foreach (var w in _windows)
                     {
-                        if (db != null && w.Snapshot.Has(db) && w.Snapshot.Get(db) == DbState.Write) continue;
+                        // Both the run's snapshot AND the live state must say Write: a revoke or a Panic in the panel
+                        // takes effect in the middle of a run.
+                        if (db != null && w.Snapshot.Has(db) && w.Snapshot.Get(db) == DbState.Write
+                            && GuardState.Current.Has(db) && GuardState.Current.Get(db) == DbState.Write) continue;
                         if (v == null)
                         {
                             v = new Violation

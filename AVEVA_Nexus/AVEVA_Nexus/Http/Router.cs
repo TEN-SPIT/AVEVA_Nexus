@@ -3,6 +3,7 @@ using AVEVA_Nexus.Exceptions;
 using AVEVA_Nexus.Integration;
 using AVEVA_Nexus.Logging;
 using AVEVA_Nexus.Models;
+using AVEVA_Nexus.Services;
 using AVEVA_Nexus.Validation;
 using System;
 using System.Collections.Generic;
@@ -20,7 +21,7 @@ namespace AVEVA_Nexus.Http
         private readonly WorkController _work;
         private readonly GuardController _guard;
         private readonly MonitorController _monitor;
-        private readonly SandboxController _sandbox = new SandboxController();
+        private readonly SandboxController _sandbox;
 
         // Production path (SimpleHttpServer): each controller builds its services from Providers.Create(), as before.
         public Router()
@@ -31,6 +32,7 @@ namespace AVEVA_Nexus.Http
             _work = new WorkController();
             _guard = new GuardController();
             _monitor = new MonitorController();
+            _sandbox = new SandboxController();
         }
 
         // Every controller and service shares the given provider (unit tests pass an in-memory one).
@@ -43,6 +45,7 @@ namespace AVEVA_Nexus.Http
             _work = new WorkController(provider);
             _guard = new GuardController(provider);
             _monitor = new MonitorController(provider);
+            _sandbox = new SandboxController(new SandboxService(Environment.GetEnvironmentVariable("NEXUS_PML_SANDBOX"), provider));
         }
 
         //public object Route(RouteContext context)

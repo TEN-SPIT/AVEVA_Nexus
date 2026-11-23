@@ -127,7 +127,7 @@ const T = {
   unavailable: 'no disponible', claims: 'Elementos reclamados',
   sessionsTitle: 'Sesiones', onlyThis: 'solo esta sesion', thisSession: 'Esta sesion',
   violations: 'Violaciones', noViolations: 'Sin violaciones.',
-  acknowledge: 'Reconocer', discard: 'Descartar cambios', discardAsk: 'Descartar los cambios de', yes: 'Si, descartar', no: 'Cancelar',
+  acknowledge: 'Reconocer', discard: 'Descartar cambios', discardAsk: 'Descartar los cambios sin guardar de', discardWarn: 'Se pierden TAMBIEN tus cambios manuales sin guardar en esa BD.', yes: 'Si, descartar', no: 'Cancelar',
   acked: 'reconocida',
   activity: 'Actividad reciente', noActivity: 'Sin actividad.',
   colTime: 'Hora', colTool: 'Herramienta', colStatus: 'Estado', colDetail: 'Detalle', colDb: 'DB', colKind: 'Tipo',
@@ -373,7 +373,7 @@ function renderActividad(d) {
       let actions;
       if (confirmDb === v.Db && v.Db != null) {
         actions = h('span', { class: 'inline-confirm' }, [
-          h('span', { text: T.discardAsk + ' ' + v.Db + '?' }),
+          h('span', { text: T.discardAsk + ' ' + v.Db + '? ' + T.discardWarn }),
           h('button', { type: 'button', class: 'panic', text: T.yes, onclick: async () => { confirmDb = null; await act('/api/Guard/Discard', { db: v.Db }); } }),
           h('button', { type: 'button', text: T.no, onclick: () => { confirmDb = null; safeRender(true); } })
         ]);

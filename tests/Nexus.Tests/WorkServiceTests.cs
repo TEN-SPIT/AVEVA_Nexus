@@ -44,6 +44,16 @@ namespace Nexus.Tests
 
         public static void RunAll()
         {
+            Program.Run("Work_Save_check_save_and_ClearWrites_happen_inside_one_gate_entry", () => Setup(DbState.Write, (m, s) =>
+            {
+                bool busy = false;
+                m.OnSave = () => busy = AVEVA_Nexus.Integration.AvevaGate.State().Busy;
+                RunWatch.Current.NoteWrite();
+                s.Save("{\"db\":\"PIPING/DESI\"}");
+                Check.True(busy, "the gate is held while saving");
+                Check.True(!RunWatch.Current.ClaimsMayRemain, "writes cleared");
+            }));
+
             Program.Run("Work_Save_writes_a_Write_db_and_audits_ok", () => Setup(DbState.Write, (m, s) =>
             {
                 object res = s.Save("{\"db\":\"PIPING/DESI\"}");

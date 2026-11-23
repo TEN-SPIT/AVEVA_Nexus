@@ -89,6 +89,9 @@ namespace AVEVA_Nexus.Integration
         // Called with (dbName, "claim"|"change") for every E3D claim or change event, on the thread that raised it.
         void SetTouchListener(Action<string, string> onTouch);
 
+        // True only when the E3D claim and change events are really subscribed (the run watch depends on them).
+        bool TouchEventsActive { get; }
+
         // Called when the MDB is opened or closed.
         void SetMdbListener(Action onMdbChanged);
     }

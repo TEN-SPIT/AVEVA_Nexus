@@ -44,10 +44,15 @@ namespace AVEVA_Nexus.Services
 
             try
             {
-                // Checked again right before saving, not only at the start of the request.
-                EnsureAllowed(db);
-                _provider.SaveWork(db);
-                RunWatch.Current.ClearWrites();  // SaveWork released all the session's claims
+                // Check, save and ClearWrites are ONE gate entry: a Panic cannot slip in between the check and the
+                // save, and a writable run cannot slip in between the release of the claims and ClearWrites.
+                AvevaGate.Run(() =>
+                {
+                    EnsureAllowed(db);
+                    _provider.SaveWork(db);
+                    RunWatch.Current.ClearWrites();  // SaveWork released all the session's claims
+                    return true;
+                });
             }
             catch (NexusException ex)
             {

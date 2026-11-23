@@ -5,6 +5,9 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using AVEVA_Nexus.Exceptions;
+using AVEVA_Nexus.Guard;
+using AVEVA_Nexus.Integration;
+using AVEVA_Nexus.Models;
 using AVEVA_Nexus.Scripts;
 
 namespace AVEVA_Nexus.Services
@@ -38,11 +41,51 @@ namespace AVEVA_Nexus.Services
 
         readonly string _root;
 
-        public SandboxService() : this(Environment.GetEnvironmentVariable("NEXUS_PML_SANDBOX")) { }
+        // Supplies the provider used only to name the project/MDB in the audit entry (best effort); null = none.
+        readonly Func<IAvevaProvider> _providerFactory;
 
-        public SandboxService(string folder)
+        public SandboxService() : this(Environment.GetEnvironmentVariable("NEXUS_PML_SANDBOX"), Providers.Create) { }
+
+        public SandboxService(string folder) : this(folder, (Func<IAvevaProvider>)null) { }
+
+        public SandboxService(string folder, IAvevaProvider provider) : this(folder, () => provider) { }
+
+        SandboxService(string folder, Func<IAvevaProvider> providerFactory)
         {
             _root = string.IsNullOrWhiteSpace(folder) ? DefaultFolder : folder;
+            _providerFactory = providerFactory;
+        }
+
+        // Save and Delete are audited here (the MCP no longer audits them). An audit problem never fails the call.
+        void Audit(string tool, string status, string kind, string name, string detail)
+        {
+            try
+            {
+                string project = null, mdb = null;
+                try
+                {
+                    IAvevaProvider provider = _providerFactory == null ? null : _providerFactory();
+                    SessionInfo info = provider == null ? null : provider.GetSessionInfo();
+                    if (info != null) { project = info.Project; mdb = info.Mdb; }
+                }
+                catch (Exception) { }
+                AuditLog.Append(new AuditEntry
+                {
+                    Utc = DateTime.UtcNow,
+                    Tool = tool,
+                    Project = project,
+                    Mdb = mdb,
+                    Status = status,
+                    Detail = kind + " " + name + (detail == null ? "" : ": " + detail)
+                });
+            }
+            catch (Exception) { }
+        }
+
+        static string StatusOf(Exception ex)
+        {
+            var nex = ex as NexusException;
+            return nex != null && nex.StatusCode < 500 ? "refused" : "error";
         }
 
         string PathFor(string kind, string name, out Kind info)
@@ -61,6 +104,21 @@ namespace AVEVA_Nexus.Services
         }
 
         public SandboxSaveResult Save(string kind, string name, string content)
+        {
+            try
+            {
+                SandboxSaveResult result = SaveCore(kind, name, content);
+                Audit("sandbox_save", "ok", kind, name, null);
+                return result;
+            }
+            catch (Exception ex)
+            {
+                Audit("sandbox_save", StatusOf(ex), kind, name, ex.Message);
+                throw;
+            }
+        }
+
+        SandboxSaveResult SaveCore(string kind, string name, string content)
         {
             Kind info;
             string path = PathFor(kind, name, out info);
@@ -98,6 +156,21 @@ namespace AVEVA_Nexus.Services
         }
 
         public SandboxDeleteResult Delete(string kind, string name)
+        {
+            try
+            {
+                SandboxDeleteResult result = DeleteCore(kind, name);
+                Audit("sandbox_delete", "ok", kind, name, result.Deleted ? null : "did not exist");
+                return result;
+            }
+            catch (Exception ex)
+            {
+                Audit("sandbox_delete", StatusOf(ex), kind, name, ex.Message);
+                throw;
+            }
+        }
+
+        SandboxDeleteResult DeleteCore(string kind, string name)
         {
             Kind info;
             string path = PathFor(kind, name, out info);

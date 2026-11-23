@@ -113,7 +113,12 @@ that was not `WRITE` in the run's snapshot (or whose database is unknown), Nexus
 audit log, switches to read-only, and reports it to the caller: HTTP 409 when the run failed, or `Violations` in the
 result otherwise. Changes already made are **not** discarded automatically (the guard never touches work in the
 session on its own). The panel shows the violation in red; the person can **Acknowledge** it and can **Discard** the changes
-of that database (`Guard/Discard`, a human action).
+of that database (`Guard/Discard`, a human action). The confirmation warns that Discard (`QuitWork`) throws away **every**
+unsaved change of the session in that database, so the person's own unsaved manual changes there are lost too.
+
+The PML global `!!nexusHost` (object `HostConfig`) is for the person's own E3D interface. Its `Start`, `Stop`, `SetPrefix`,
+`OpenPanel` and `SetWritable(true)` are refused (403) while any Nexus run is active, and `SetWritable(true)` is also refused while
+a violation is unacknowledged. The scan additionally refuses scripts that mention `nexusHost` / `HostConfig` and `SYSCOM`.
 
 Acknowledging does not make Nexus writable again: the person does that with the mode switch. `GET /api/Session/Info` reports
 `GuardLocked: true` while Nexus is read-only and the session may still hold claims (a writable run or a violation happened

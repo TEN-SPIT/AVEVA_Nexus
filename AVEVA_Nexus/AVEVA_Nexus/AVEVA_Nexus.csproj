@@ -141,6 +141,7 @@
     <Compile Include="Controllers\GuardController.cs" />
     <Compile Include="Controllers\MonitorController.cs" />
     <Compile Include="Guard\GuardStartup.cs" />
+    <Compile Include="Guard\HostConfigGuard.cs" />
     <Compile Include="Services\GuardService.cs" />
     <Compile Include="Services\MonitorService.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />

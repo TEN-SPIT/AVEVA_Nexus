@@ -184,7 +184,8 @@ namespace Nexus.Tests
                 m.CurrentDbName = "B";
                 var r = Service(m).Run(Req("!!a = 1"));
                 Check.True(m.Parked, "parked");
-                Check.True(r.Warnings.Count == 1, "warning");
+                Check.True(r.Warnings.Count == 2, "warnings: before the run and after it");
+                Check.True(r.Warnings.Any(w => w.Contains("moved to WORLD before running")), "up-front warning");
             }));
 
             Program.Run("GuardedRun_does_not_park_when_the_current_db_is_write", () => Writable(() =>
