@@ -117,6 +117,8 @@ namespace Nexus.Tests
         public Dictionary<string, string[]> Changed { get; } = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         // Runs at the start of RunScript, so a test can raise Touch while a script "executes".
         public Action OnRun { get; set; }
+        // Runs at the start of ListDatabases (a test can make it sleep or throw).
+        public Action OnList { get; set; }
         // Contract: DbOf returns null only for a missing element; an E3D failure must throw (the guard fails closed).
         public bool DbOfThrows { get; set; }
 
@@ -368,6 +370,7 @@ namespace Nexus.Tests
 
         public DbInfo[] ListDatabases()
         {
+            if (OnList != null) OnList();
             if (ListDatabasesThrows) throw new NexusException("cannot list databases", 500);
             return _dbs.ToArray();
         }

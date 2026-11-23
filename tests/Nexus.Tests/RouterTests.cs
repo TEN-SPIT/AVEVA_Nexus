@@ -189,6 +189,9 @@ namespace Nexus.Tests
                 try
                 {
                     Environment.SetEnvironmentVariable(ReadOnlyMode.VariableName, "0");
+                    // GuardStartup is process-wide: another test (e.g. the Monitor route) may already have started it.
+                    AVEVA_Nexus.Guard.GuardStartup.ResetForTests();
+                    AVEVA_Nexus.Guard.GuardState.Current = new AVEVA_Nexus.Guard.GuardState();
                     var m = new FakeProvider().AddDb("PI/DESI/X", "DESI");
                     var router = new Router(m);
                     Func<bool, string, string, Reply> post = (panel, path, body) =>
@@ -210,6 +213,7 @@ namespace Nexus.Tests
                 {
                     Environment.SetEnvironmentVariable(ReadOnlyMode.VariableName, old);
                     AVEVA_Nexus.Guard.GuardState.Current = new AVEVA_Nexus.Guard.GuardState();
+                    AVEVA_Nexus.Guard.GuardStartup.ResetForTests();
                 }
             });
 
