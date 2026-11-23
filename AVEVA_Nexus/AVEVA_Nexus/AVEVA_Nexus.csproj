@@ -100,6 +100,9 @@
     <Compile Include="Models\BatchModels.cs" />
     <Compile Include="Models\ElementModels.cs" />
     <Compile Include="Models\HealthInfo.cs" />
+    <Compile Include="Models\DbInfo.cs" />
+    <Compile Include="Guard\GuardState.cs" />
+    <Compile Include="Guard\ReferenceCheck.cs" />
     <Compile Include="Query\TreeWalk.cs" />
     <Compile Include="Query\TypeNameMap.cs" />
     <Compile Include="Validation\ElementRefs.cs" />
