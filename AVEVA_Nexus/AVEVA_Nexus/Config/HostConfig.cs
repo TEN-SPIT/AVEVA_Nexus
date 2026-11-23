@@ -61,13 +61,12 @@ namespace AVEVA_Nexus.Config
         [PMLNetCallable()]
         public void Stop()
         {
-            _host?.Stop();
-
-            // Permissions die with the Nexus session: nothing stays granted, the panel's cookies are void, and the
-            // next Start re-reads the databases.
-            try { SimpleHttpServer.Panel.Revoke(); } catch { }
-            try { AVEVA_Nexus.Guard.GuardStartup.Clear(); }
-            catch (Exception ex) { try { AVEVA_Nexus.Logging.NexusLogger.Error(ex); } catch { } }
+            // Permissions die with the Nexus session even if stopping the listener throws: nothing stays granted,
+            // the panel's cookies are void, and the next Start re-reads the databases.
+            AVEVA_Nexus.Guard.GuardStartup.StopSession(
+                () => _host?.Stop(),
+                () => SimpleHttpServer.Panel.Revoke(),
+                AVEVA_Nexus.Guard.GuardStartup.Clear);
         }
 
         // True while the gateway is listening (so a button can tell "already started" from "stopped").

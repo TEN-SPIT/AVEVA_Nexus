@@ -9,9 +9,13 @@ Panel button) and are skipped unless these environment variables are set:
 Optional:
   NEXUS_TEST_ELEMENT       name of an existing element for the Blocked check (default: the first SITE found).
 
-The session must not be in read-only mode (start Nexus in Edicion); the tests switch the guard mode themselves.
+WARNING: the tests make NEXUS_TEST_DB writable (and switch the session to writable mode), create a uniquely named
+site in it and save the work of that database. Point NEXUS_TEST_DB ONLY at a throwaway database. Every test ends
+with /api/Guard/Panic, which leaves the session read-only with every database Blocked. The tests only delete the
+site they created themselves, and refuse to run if a site with that name already exists.
 Run:  python -m pytest tests/integration/test_guard_live.py -q
 """
+import datetime
 import json
 import os
 import urllib.error
@@ -23,7 +27,7 @@ BASE_URL = os.environ.get("NEXUS_URL", "http://localhost:5001").rstrip("/")
 TOKEN = os.environ.get("NEXUS_TOKEN", "")
 COOKIE = os.environ.get("NEXUS_TEST_PANEL_COOKIE", "")
 TEST_DB = os.environ.get("NEXUS_TEST_DB", "")
-SITE = "NXGUARDT13"
+SITE = "NXGUARDT13" + datetime.datetime.utcnow().strftime("%Y%m%d%H%M%S")
 
 pytestmark = pytest.mark.skipif(
     not (COOKIE and TEST_DB),
@@ -92,16 +96,29 @@ def test_blocked_dbs_refuse_a_script_that_names_an_existing_element(existing_ele
     assert status == 403, (status, body)
 
 
+def site_exists(name):
+    status, body = call("POST", "/api/Element/Query", {"type": "SITE", "attributes": ["NAME"], "limit": 1000}, cookie=False)
+    assert status == 200, (status, body)
+    return any((r.get("NAME") or "").lstrip("/").upper() == name.upper() for r in body["Data"]["Rows"])
+
+
 def test_granted_write_lets_a_script_create_a_site_and_work_save_saves_it():
+    if site_exists(SITE):
+        pytest.fail(f"a SITE named {SITE} already exists: refusing to touch it")
     set_db(TEST_DB, "write")
+    created = False
     try:
         status, body = run(f"NEW SITE /{SITE}", [])
         assert status == 200 and body["Data"]["Ok"] is True, (status, body)
+        created = site_exists(SITE)
+        assert created, "the script reported success but the site is not there"
         status, body = call("POST", "/api/Work/Save", {"db": TEST_DB}, token=False)
         assert status == 200 and body["Data"]["saved"] == TEST_DB, (status, body)
     finally:
-        run(f"CE /{SITE}\nDELETE SITE")
-        call("POST", "/api/Work/Save", {"db": TEST_DB}, token=False)
+        if created:  # only what this run created
+            run(f"CE /{SITE}
+DELETE SITE")
+            call("POST", "/api/Work/Save", {"db": TEST_DB}, token=False)
 
 
 def test_work_save_on_a_blocked_db_is_403():

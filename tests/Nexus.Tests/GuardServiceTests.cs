@@ -200,6 +200,20 @@ namespace Nexus.Tests
                 Check.True(GuardState.Current.Snapshot().Count > 0, "databases re-read at the next start");
             }));
 
+            Program.Run("GuardStartup_StopSession_runs_every_cleanup_even_when_the_stop_throws", () => Setup((m, s) =>
+            {
+                GuardStartup.EnsureStarted(m);
+                s.Set(true, "{\"db\":\"PI/DESI/X\",\"state\":\"write\"}");
+                bool revoked = false;
+                var ex = Check.Throws<InvalidOperationException>(() => GuardStartup.StopSession(
+                    () => { throw new InvalidOperationException("stop failed"); },
+                    () => { revoked = true; },
+                    () => { throw new Exception("cleanup step failed"); },
+                    GuardStartup.Clear), "stop exception propagates");
+                Check.True(revoked, "first cleanup ran");
+                Check.Equal(DbState.Blocked, GuardState.Current.Get("PI/DESI/X"), "grants cleared despite both failures");
+            }));
+
             Program.Run("GuardController_wraps_results_in_ApiResponse", () => Setup((m, s) =>
             {
                 var c = new GuardController(m);

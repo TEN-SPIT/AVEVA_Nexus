@@ -57,6 +57,25 @@ namespace AVEVA_Nexus.Guard
             }
         }
 
+        // Stops the server and, whatever happens (even if stopServer throws, which still propagates), runs the
+        // clean-up so that grants and panel cookies never outlive the Nexus session. A failing clean-up step does
+        // not stop the others.
+        public static void StopSession(Action stopServer, params Action[] cleanup)
+        {
+            try
+            {
+                if (stopServer != null) stopServer();
+            }
+            finally
+            {
+                foreach (Action step in cleanup)
+                {
+                    try { step(); }
+                    catch (Exception ex) { try { NexusLogger.Error(ex); } catch { } }
+                }
+            }
+        }
+
         public static void ResetForTests()
         {
             lock (Lock) { _started = false; }
