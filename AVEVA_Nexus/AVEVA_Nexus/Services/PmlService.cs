@@ -46,6 +46,7 @@ namespace AVEVA_Nexus.Services
                 bool ok = false;
                 Exception failure = null;
                 IList<Violation> violations;
+                RunWatch.Current.NoteWrite();
                 using (RunWatch.Window window = RunWatch.Current.Begin(snapshot))
                 {
                     try { ok = _provider.ExecuteCommand(command); }
@@ -131,6 +132,7 @@ namespace AVEVA_Nexus.Services
             RunResult result = null;
             Exception failure = null;
             IList<Violation> violations;
+            RunWatch.Current.NoteWrite();
             using (RunWatch.Window window = RunWatch.Current.Begin(snapshot))
             {
                 try { result = _provider.RunScript(units, names); }

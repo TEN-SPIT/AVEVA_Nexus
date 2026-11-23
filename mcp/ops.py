@@ -13,7 +13,7 @@ from collections import Counter
 from mcp.server.mcpserver.exceptions import ToolError
 
 import nexus_client
-import write_guard
+import pml_dev
 from nexus_client import NexusError
 
 MAX_BATCH = 50
@@ -129,14 +129,14 @@ def resolve_names(names: list[str]) -> list[dict | None]:
     ok, data = _try_route("POST", "/api/Element/Resolve", body={"names": names})
     if ok:
         return data
-    lines = []  # old Nexus: ask E3D itself (needs a writable session, where PML can run)
+    lines = []  # old Nexus: ask E3D itself through PML/Run
     for i, n in enumerate(names):
         lines += [f"$P MK{i}", f"Q REF OF {n}", f"Q TYPE OF {n}"]
     try:
-        log = write_guard.run_query_pml("\n".join(lines))["Log"]
+        log = pml_dev.run_with_log("\n".join(lines))["Log"]
     except NexusError as error:
         if error.status == 403:
-            raise ToolError("This Nexus is too old for resolve_names and the read-only session cannot run PML. Use query_elements with name_like instead.") from None
+            raise ToolError(f"This Nexus is too old for resolve_names and cannot run PML here ({error}). Use query_elements with name_like instead.") from None
         raise
     return _parse_resolve_log(log, names)
 
@@ -233,17 +233,18 @@ _MAX_EVALS = 20
 _FUNCTION = re.compile(r"^(?:!!)?([A-Za-z][A-Za-z0-9_]*)$")
 
 
-def _writable_only(error: NexusError):
-    if error.status == 403:
-        return ToolError("PML is blocked: Nexus is in read-only mode. This tool only works in a writable session (start_e3d with writable=true).")
-    return error
-
-
 def _cleanup(names: list[str]) -> None:
     try:
-        write_guard.run_query_pml("\n".join(f"!!{n}.delete()" for n in names))
+        pml_dev.run_with_log("\n".join(f"!!{n}.delete()" for n in names))
     except ToolError:
         pass  # best effort: read-only session, or Nexus gone
+
+
+def _pass_notes(result: dict, out: dict) -> None:
+    """Hand Nexus' Warnings and Violations to the model when there are any."""
+    for key in ("Warnings", "Violations"):
+        if result.get(key):
+            out[key] = result[key]
 
 
 def pml_eval(expressions: list[str]) -> dict:
@@ -258,15 +259,14 @@ def pml_eval(expressions: list[str]) -> dict:
     names = [f"mcpEval{tag}x{i + 1}" for i in range(len(expressions))]
     script = "\n".join(f"!!{n} = {e.strip()}" for n, e in zip(names, expressions))
     try:
-        result = write_guard.guarded_run(script, names)
-    except NexusError as error:
-        raise _writable_only(error) from None
+        result = pml_dev.run_with_log(script, names)  # a Nexus refusal reaches the caller unchanged
     finally:
         _cleanup(names)
     out = {"values": [result["Values"].get(n) for n in names], "ok": result["Ok"]}
     if not result["Ok"]:
         out["errors"] = result["Errors"]
         out["log"] = result["Log"]
+    _pass_notes(result, out)
     return out
 
 
@@ -295,15 +295,14 @@ def call_pml_function(name: str, args: list | None = None, returns: bool = True)
     var = f"mcpCall{uuid.uuid4().hex[:6]}"  # unique: a PML variable cannot change type
     script = f"!!{var} = {call}" if returns else call
     try:
-        result = write_guard.guarded_run(script, [var] if returns else None)
-    except NexusError as error:
-        raise _writable_only(error) from None
+        result = pml_dev.run_with_log(script, [var] if returns else None)
     finally:
         if returns:
             _cleanup([var])
     out = {"ok": result["Ok"], "errors": result["Errors"], "log": result["Log"]}
     if returns:
         out["value"] = result["Values"].get(var)
+    _pass_notes(result, out)
     return out
 
 

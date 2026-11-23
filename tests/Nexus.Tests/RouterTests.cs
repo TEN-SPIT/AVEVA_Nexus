@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using AVEVA_Nexus.Config;
 using AVEVA_Nexus.Exceptions;
+using AVEVA_Nexus.Guard;
 using AVEVA_Nexus.Http;
 using AVEVA_Nexus.Integration;
 using AVEVA_Nexus.Models;
@@ -243,6 +244,24 @@ namespace Nexus.Tests
                     Check.True(r.Response.Success, "success");
                 });
                 Writable(() => Check.True(!Call(m, "GET", "/api/Session/Info").As<SessionInfo>().ReadOnly, "writable"));
+            });
+
+            Program.Run("Session_Info_GuardLocked_follows_read_only_and_claims_that_may_remain", () =>
+            {
+                var m = Model();
+                RunWatch.Current.ResetForTests();
+                try
+                {
+                    ReadOnlyMode.SetWritable(false);
+                    Check.True(!Call(m, "GET", "/api/Session/Info").As<SessionInfo>().GuardLocked, "nothing written");
+                    var window = RunWatch.Current.Begin(new GuardState());
+                    RunWatch.Current.OnTouch("PI/DESI/X", "write");
+                    window.Dispose();
+                    Check.True(Call(m, "GET", "/api/Session/Info").As<SessionInfo>().GuardLocked, "violation");
+                    RunWatch.Current.Acknowledge();
+                    Check.True(Call(m, "GET", "/api/Session/Info").As<SessionInfo>().GuardLocked, "still locked after Acknowledge");
+                }
+                finally { RunWatch.Current.ResetForTests(); ReadOnlyMode.SetWritable(false); }
             });
         }
 

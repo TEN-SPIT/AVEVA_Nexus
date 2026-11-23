@@ -47,6 +47,7 @@ namespace AVEVA_Nexus.Services
                 // Checked again right before saving, not only at the start of the request.
                 EnsureAllowed(db);
                 _provider.SaveWork(db);
+                RunWatch.Current.ClearWrites();  // SaveWork released all the session's claims
             }
             catch (NexusException ex)
             {

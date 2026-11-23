@@ -16,14 +16,13 @@ import e3d_launcher
 import nexus_client
 import ops
 import pml_dev
-import write_guard
 import guide
 from models import CountResult, DescribeResult, QueryResult, TreeResult
 
 mcp = MCPServer("nexus")
 log = logging.getLogger("nexus-mcp")
 
-# Hints for clients (they are hints, not enforcement: the write guard is what enforces).
+# Hints for clients (they are hints, not enforcement: Nexus enforces the rules).
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 DESTRUCTIVE = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False)
 DESTRUCTIVE_IDEMPOTENT = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False)
@@ -69,7 +68,7 @@ def guide_pml() -> str:
 
 
 @mcp.resource("nexus://guide/safety", name="guide_safety", mime_type="text/markdown",
-              description="Write rules: read-only default, write_dbs, save_work, refused constructs.")
+              description="Write rules: they live in Nexus and are granted by the person in the Nexus panel; save_work.")
 def guide_safety() -> str:
     return guide.SAFETY_GUIDE
 
@@ -103,7 +102,7 @@ def safe_edit(task: str) -> str:
     return (
         f"Task: {task}\n\n"
         "Follow this flow and read nexus://guide/safety and nexus://guide/pml first.\n"
-        "1. Plan: say which elements change and in which database; check write_dbs allows it (e3d_projects, session_info).\n"
+        "1. Plan: say which elements change and in which database; check with session_info that the session is writable and that the person has opened that database for writing in the Nexus panel.\n"
         "2. Apply with run_pml, only inside allowed databases, in small steps. Check Ok and Errors every time.\n"
         "3. Verify with element_tree and get_attributes that the result is what the plan said.\n"
         "4. Show the user what changed and ask for confirmation. Only after a yes call save_work(db) for "
@@ -247,7 +246,7 @@ def pml_eval(expressions: list[str]) -> dict:
     "UPCASE(|abc|)"]. Result: {"values": [...], "ok"} (+ "errors", "log" when something failed).
 
     Needs a WRITABLE session: it runs PML through Nexus, which is blocked in read-only mode
-    (the call then fails saying so). Goes through the same write guard as run_pml. Each expression
+    (the call then fails saying so). Nexus applies its rules, as for run_pml. Each expression
     is one line (no ';', max 20 per call); values are assigned to temporary !!mcpEvalN variables
     that are deleted afterwards. For several statements or commands use run_pml.
     """
@@ -259,7 +258,7 @@ def call_pml_function(name: str, args: list[str | int | float | bool] | None = N
     """Call a PML function (a saved sandbox one such as mcpecho, or one from PMLLIB) and return
     {"ok", "value", "errors", "log"}.
 
-    Needs a WRITABLE session (PML is blocked in read-only mode) and goes through the write guard.
+    Needs a WRITABLE session (PML is blocked in read-only mode); Nexus applies its rules and its refusal message is returned unchanged.
     Arguments are quoted for you: strings become |...| (they cannot contain '|', '$' or line
     breaks), numbers and booleans are passed as such. Arrays/objects are not supported: use
     run_pml for those.
@@ -340,23 +339,23 @@ def run_pml(script: str, variables: list[str] | None = None) -> dict:
     - variables: names of global variables to return, WITHOUT the "!!" prefix. A variable
       that is not defined comes back as null.
     """
-    return write_guard.guarded_run(script, variables)
+    return pml_dev.run_with_log(script, variables)
 
 
 @mcp.tool(annotations=DESTRUCTIVE_IDEMPOTENT)
 def save_work(db: str) -> dict:
-    """Commit (SAVEWORK) the pending changes of ONE database, and only if it is one this MCP
-    is allowed to write.
+    """Commit (SAVEWORK) the pending changes of ONE database, through Nexus, which also releases
+    the claims. Returns {"saved", "claimsReleased"}.
 
-    This is the only way to save: SAVEWORK inside run_pml is refused. Changes in any other
-    database stay unsaved and are discarded when the session stops. Allowed databases are set
-    per MDB in projects.json (`write_dbs`); with none configured nothing can be written.
+    This is the only way to save: SAVEWORK inside run_pml is refused. Nexus refuses databases the
+    person has not opened for writing in the Nexus panel, and says why. Changes in any other
+    database stay unsaved and are discarded when the session stops.
 
     Tell the user which database you are saving and why before calling it.
 
     - db: full database name as E3D shows it, e.g. "EQ/DESI/DEMO-MCP-TEST".
     """
-    return write_guard.save_work(db)
+    return pml_dev.save_work(db)
 
 
 @mcp.tool(annotations=FILE_WRITE)
@@ -371,7 +370,7 @@ def save_pml(kind: str, name: str, content: str) -> dict:
     Forms cannot be loaded in the headless session (no graphics), so put the logic you want
     to test in functions or objects and keep the form thin.
 
-    Rules, enforced: the name must start with "mcp" (lowercase letters, digits, "_"), and the
+    Rules, enforced by Nexus: the name must start with "mcp" (lowercase letters, digits, "_"), and the
     file must define exactly one thing with that same name, so test code can never replace a
     real function: `define function !!mcpname(...)`, `define object MCPNAME`, or
     `setup form !!mcpname`.
@@ -380,8 +379,7 @@ def save_pml(kind: str, name: str, content: str) -> dict:
     - name: e.g. "mcpecho".
     - content: the full PML source of the file.
     """
-    with audit.entry("save_pml", script=content, detail=f"{kind} {name}"):
-        return pml_dev.save(kind, name, content)
+    return pml_dev.save(kind, name, content)
 
 
 @mcp.tool(annotations=DESTRUCTIVE_IDEMPOTENT)
@@ -392,8 +390,7 @@ def delete_pml(kind: str, name: str) -> dict:
     - kind: "function", "object" or "form".
     - name: the same name used in save_pml.
     """
-    with audit.entry("delete_pml", detail=f"{kind} {name}"):
-        return pml_dev.delete(kind, name)
+    return pml_dev.delete(kind, name)
 
 
 @mcp.tool(annotations=READ_ONLY)
@@ -480,7 +477,7 @@ def stop_e3d(project: str, force: bool = False) -> dict:
     """
     port = e3d_launcher.project_port(project)  # also rejects unknown projects
     with audit.entry("stop_e3d", project=project, detail=f"force={force}"):
-        pending = [] if force else write_guard.claims_pending(port)  # claims of THIS project's session
+        pending = [] if force else pml_dev.claims_pending(port)  # claims of THIS project's session
         if pending is None:
             raise ToolError(
                 "Cannot tell whether the session still holds claimed elements (Nexus answered but the log "

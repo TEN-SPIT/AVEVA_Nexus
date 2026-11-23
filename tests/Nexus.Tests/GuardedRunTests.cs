@@ -75,8 +75,78 @@ namespace Nexus.Tests
             return ex == null ? 0 : ex.StatusCode;
         }
 
+        static bool Locked(FakeProvider m) { return new SessionService(m).Info().GuardLocked; }
+
         public static void RunAll()
         {
+            Program.Run("GuardLocked_violation_sets_it_and_Acknowledge_does_not_clear_it", () => Writable(() =>
+            {
+                var m = Model();
+                m.OnRun = () => m.Touch("B", "claim");
+                Service(m).Run(Req("!!a = 1"));
+                Check.True(ReadOnlyMode.IsOn, "read-only after the violation");
+                Check.True(Locked(m), "locked");
+                RunWatch.Current.Acknowledge();
+                Check.True(Locked(m), "still locked after Acknowledge");
+            }));
+
+            Program.Run("GuardLocked_after_Panic_with_a_prior_writable_run_and_no_save", () => Writable(() =>
+            {
+                var m = Model();
+                Service(m).Run(Req("!!a = 1"));
+                new GuardService(m).Panic(true);
+                Check.True(ReadOnlyMode.IsOn, "panic is read-only");
+                Check.True(Locked(m), "locked");
+            }));
+
+            Program.Run("GuardLocked_after_a_manual_switch_to_read_only_with_a_prior_run", () => Writable(() =>
+            {
+                var m = Model();
+                Service(m).Run(Req("!!a = 1"));
+                ReadOnlyMode.SetWritable(false);
+                Check.True(Locked(m), "locked");
+            }));
+
+            Program.Run("GuardLocked_is_false_after_a_successful_Work_Save", () => Writable(() =>
+            {
+                var m = Model();
+                Service(m).Run(Req("!!a = 1"));
+                new WorkService(m).Save("{\"db\":\"W\"}");
+                ReadOnlyMode.SetWritable(false);
+                Check.True(!Locked(m), "claims released by the save");
+            }));
+
+            Program.Run("GuardLocked_is_false_when_nothing_was_ever_written", () => Writable(() =>
+            {
+                var m = Model();
+                ReadOnlyMode.SetWritable(false);
+                Check.True(!Locked(m), "read-only from the start");
+            }));
+
+            Program.Run("GuardLocked_is_false_in_writable_mode_whatever_the_flag", () => Writable(() =>
+            {
+                var m = Model();
+                Service(m).Run(Req("!!a = 1"));
+                Check.True(!ReadOnlyMode.IsOn, "writable");
+                Check.True(!Locked(m), "not locked while writable");
+            }));
+
+            Program.Run("GuardLocked_a_refused_run_does_not_set_the_flag", () => Writable(() =>
+            {
+                var m = Model();
+                Check.Equal(403, StatusOf(() => Service(m).Run(Req("SAVEWORK")), "refused"), "status");
+                ReadOnlyMode.SetWritable(false);
+                Check.True(!Locked(m), "a refusal wrote nothing");
+            }));
+
+            Program.Run("GuardLocked_Execute_that_runs_sets_the_flag", () => Writable(() =>
+            {
+                var m = Model();
+                Service(m).Execute("!!a = 1");
+                ReadOnlyMode.SetWritable(false);
+                Check.True(Locked(m), "locked");
+            }));
+
             Program.Run("GuardedRun_refuses_a_script_naming_a_blocked_db_element_with_403_and_does_not_run", () => Writable(() =>
             {
                 var m = Model();

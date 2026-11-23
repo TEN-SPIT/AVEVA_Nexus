@@ -63,8 +63,19 @@ namespace AVEVA_Nexus.Guard
 
         public void ResetForTests()
         {
-            lock (_lock) { _all.Clear(); _windows.Clear(); }
+            lock (_lock) { _all.Clear(); _windows.Clear(); _claimsMayRemain = false; }
         }
+
+        // Sticky: set when a writable run executes or a violation is recorded; cleared only by a successful
+        // Work/Save (SaveWork releases all the session's claims). Acknowledging, panic or switching back to
+        // read-only never clear it, because the session may still hold claims.
+        volatile bool _claimsMayRemain;
+
+        public bool ClaimsMayRemain { get { return _claimsMayRemain; } }
+
+        public void NoteWrite() { _claimsMayRemain = true; }
+
+        public void ClearWrites() { _claimsMayRemain = false; }
 
         public void OnTouch(string db, string kind)
         {
@@ -96,7 +107,7 @@ namespace AVEVA_Nexus.Guard
                     }
                     violated = v != null;
                 }
-                if (violated) ReadOnlyMode.SetWritable(false);
+                if (violated) { _claimsMayRemain = true; ReadOnlyMode.SetWritable(false); }
             }
             catch (Exception ex)
             {
