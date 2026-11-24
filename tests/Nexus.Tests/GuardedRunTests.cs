@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using AVEVA_Nexus.Config;
@@ -79,6 +79,26 @@ namespace Nexus.Tests
 
         public static void RunAll()
         {
+            Program.Run("TopLevel_create_is_refused_while_a_Design_db_is_not_open_for_writing", () => Writable(() =>
+            {
+                var m = Model();
+                Check.Equal(409, StatusOf(() => Service(m).Run(Req("NEW SITE /NEWONE")), "refused"), "status");
+                Check.Equal(409, StatusOf(() => Service(m).Run(Req("new sit /NEWONE")), "abbreviated"), "abbreviated");
+                Check.True(!ReadOnlyMode.IsOn, "refused before running: nothing touched, still writable");
+            }));
+            Program.Run("TopLevel_create_runs_when_every_Design_db_is_Write", () => Writable(() =>
+            {
+                var m = Model();
+                GuardState.Current.Set("B", DbState.Write);
+                Service(m).Run(Req("NEW SITE /NEWONE"));
+            }));
+            Program.Run("Inner_create_is_not_a_top_level_create", () => Writable(() =>
+            {
+                var m = Model();
+                Check.True(!AVEVA_Nexus.Scripts.PmlScan.CreatesTopLevel("NEW ZONE /Z1"), "zone");
+                Check.True(!AVEVA_Nexus.Scripts.PmlScan.CreatesTopLevel("$P NEW SITE"), "inside a $P text");
+                Check.True(AVEVA_Nexus.Scripts.PmlScan.CreatesTopLevel("!a = 1; NEW SITE /X"), "after a semicolon");
+            }));
             Program.Run("GuardLocked_violation_sets_it_and_Acknowledge_does_not_clear_it", () => Writable(() =>
             {
                 var m = Model();

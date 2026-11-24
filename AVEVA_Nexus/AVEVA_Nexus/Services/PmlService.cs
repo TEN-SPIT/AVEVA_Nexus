@@ -189,6 +189,21 @@ namespace AVEVA_Nexus.Services
             return "database " + string.Join(", ", violations.Select(v => v.Db ?? "?").Distinct());
         }
 
+        // NEW SITE names no database and E3D picks one of the Design databases. Safe only when none of them is
+        // closed for writing in this session. Returns the refusal message, or null.
+        private string TopLevelCreateRefusal(string script, GuardState snapshot)
+        {
+            if (!PmlScan.CreatesTopLevel(script)) return null;
+            var closed = _provider.ListDatabases()
+                .Where(d => d.Type != null && d.Type.StartsWith("DESI", StringComparison.OrdinalIgnoreCase) && snapshot.Get(d.Name) != DbState.Write)
+                .Select(d => d.Name)
+                .ToList();
+            if (closed.Count == 0) return null;
+            return "NEW SITE does not say which database it goes into: E3D chooses, and it may choose a blocked one ("
+                + closed.Count + " Design database(s) are not open for writing, e.g. " + closed[0]
+                + "). Create the top-level element by hand, or set every Design database to Write.";
+        }
+
         // Read-only re-check, scan and reference check on a snapshot of the grants taken now. Called inside the
         // gate. Any exception in the checks is a refusal: a script is never run unchecked.
         private GuardState Precheck(string tool, string script, List<string> warnings)
@@ -232,6 +247,19 @@ namespace AVEVA_Nexus.Services
                 catch (Exception)
                 {
                     refusal = "Cannot verify which databases the script touches";
+                    status = 500;
+                }
+            }
+            if (refusal == null)
+            {
+                try
+                {
+                    refusal = TopLevelCreateRefusal(script, snapshot);
+                    if (refusal != null) status = 409;
+                }
+                catch (Exception)
+                {
+                    refusal = "Cannot verify which databases a top-level creation could land in";
                     status = 500;
                 }
             }

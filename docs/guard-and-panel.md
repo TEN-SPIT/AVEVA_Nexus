@@ -13,7 +13,14 @@ The pure logic (scan, reference check, guard state, panel authentication, routin
 (`scripts/run-tests.ps1`). The calls that go to the E3D API are marked `// UNVERIFIED live in E3D 3.1` in
 `Integration/AvevaProvider.cs` and have **not** been tried in a live E3D yet: `ListDatabases`, `DbOf` (element to
 database), `CurrentDb`, `ParkAtWorld`, `SaveWork`, `DiscardChanges`, `ClaimedRefs`, `ChangedElements`, and the claim/change
-and MDB-change event listeners (`SetTouchListener`, `SetMdbListener`). Until they are verified, treat the guard as
+and MDB-change event listeners (`SetTouchListener`, `SetMdbListener`). Verified live on 2026-11-24 (E3D 3.1.8, staging session): the Nexus start, the panel (login by one-time link, tabs, per-database
+states), the static scan refusals, the run-time claim/change events (a script that created an element in a blocked database was
+caught and switched Nexus to read-only) and `ClaimedRefs` (after a fix: E3D leaves a STRING, not an ARRAY, when there are no
+claims). **Not working yet:** `DiscardChanges` (`QuitWork(Db[])` returned true but the created elements survived; the
+call now checks the database state and reports an error instead of "ok"). Still unverified: `SaveWork`, `ChangedElements`.
+The panel offers Discard only next to a violation.
+
+Until they are verified, treat the guard as
 untested in a real session. Nothing here describes behaviour that the code does not have.
 
 ## Permission states
@@ -77,6 +84,10 @@ comments (`--`, `$*`) is ignored, and so are the words of `$P free text`. Rules 
 Other limits for runs: 500 lines per script; 200 distinct element references (`=123/45` or `/NAME`); a script that
 cannot be scanned (including a 2 s regex timeout) is refused. The re-check of read-only mode, the scan, the reference check
 and the run itself happen inside one `AvevaGate` entry.
+
+11. `NEW|CREATE SITE|WORLD` while any Design database is not open for writing (409): the command names no database, E3D
+    chooses one, and in a live test it chose a blocked one. Create the top-level element by hand, or set every Design
+    database to Write first.
 
 ### Reference checks and read-only databases
 

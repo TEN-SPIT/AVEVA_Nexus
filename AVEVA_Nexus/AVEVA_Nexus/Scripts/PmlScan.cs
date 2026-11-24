@@ -80,6 +80,16 @@ namespace AVEVA_Nexus.Scripts
             return result;
         }
 
+        // NEW/CREATE SITE (or WORLD): the command names no database, so E3D picks one (verified live: it chose a
+        // blocked database). Callers refuse it while a Design database is not open for writing.
+        static readonly Regex TopLevelCreate = Rx(StatementStart + @"(?:new|cre\w*)\s+(?:sit\w*|world)\b");
+
+        public static bool CreatesTopLevel(string text)
+        {
+            foreach (var line in Clean(text)) if (TopLevelCreate.IsMatch(line)) return true;
+            return false;
+        }
+
         public static bool HasSaveCommand(string text)
         {
             foreach (var line in Clean(text)) if (SaveCmd.IsMatch(line)) return true;
