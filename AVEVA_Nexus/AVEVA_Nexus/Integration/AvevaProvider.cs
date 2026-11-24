@@ -634,7 +634,10 @@ namespace AVEVA_Nexus.Integration
         {
             AvevaGate.Run(() =>
             {
-                MDB.CurrentMDB.QuitWork(new[] { RequireDb(db) });
+                // Verified live: the panel reported "ok" while the created element survived, so the result of
+                // QuitWork must be checked, not assumed.
+                if (!MDB.CurrentMDB.QuitWork(new[] { RequireDb(db) }))
+                    throw new NexusException("E3D did not discard the changes of " + db + " (QuitWork returned false)", 500);
                 return true;
             });
         }
