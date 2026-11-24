@@ -636,8 +636,13 @@ namespace AVEVA_Nexus.Integration
             {
                 // Verified live: the panel reported "ok" while the created element survived, so the result of
                 // QuitWork must be checked, not assumed.
-                if (!MDB.CurrentMDB.QuitWork(new[] { RequireDb(db) }))
-                    throw new NexusException("E3D did not discard the changes of " + db + " (QuitWork returned false)", 500);
+                Db target = RequireDb(db);
+                bool returned = MDB.CurrentMDB.QuitWork(new[] { target });
+                // Verified live: QuitWork(Db[]) returned true yet the created elements survived. Trust the database
+                // state, not the return value.
+                if (!returned || target.HasChangedThisSession)
+                    throw new NexusException("E3D did not discard the changes of " + db + " (QuitWork returned "
+                        + returned + ", still changed: " + target.HasChangedThisSession + ")", 500);
                 return true;
             });
         }
