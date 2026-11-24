@@ -648,7 +648,22 @@ namespace AVEVA_Nexus.Integration
                 string message;
                 if (!RunGuarded(new[] { "var !!nexusClaims claimlist" }, out message))
                     throw new NexusException(WithMessage("Cannot list claims", message), 400);
-                string[] refs = ac.Command.GetStringArrayFromPML("!!nexusClaims");
+                // Verified live: E3D can leave a STRING in the variable (no claims), and GetStringArrayFromPML then
+                // runs !!x.size(), which raises a modal error dialog on every call (the panel polls this).
+                // So ask for the type first and only use the array reader on a real ARRAY.
+                string[] refs;
+                string kind = QueryText("!!nexusKind = !!nexusClaims.objectType()", "NEXUSKIND");
+                if (kind == "ARRAY")
+                {
+                    refs = ac.Command.GetStringArrayFromPML("!!nexusClaims");
+                }
+                else
+                {
+                    string text = QueryText("!!nexusText = !!nexusClaims.string()", "NEXUSTEXT") ?? "";
+                    refs = text.Split(new[] { ' ', '\t', '\r', '\n', ',' }, StringSplitOptions.RemoveEmptyEntries)
+                        .Where(t => t.StartsWith("=", StringComparison.Ordinal) || t.StartsWith("/", StringComparison.Ordinal))
+                        .ToArray();
+                }
                 if (!ac.Command.CreateCommand("!!nexusClaims.delete()").RunInPdms()) ac.Command.OutputAndClearError();
                 return refs;
             });
