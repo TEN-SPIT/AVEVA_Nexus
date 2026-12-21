@@ -23,7 +23,7 @@ public sealed class ConfigTests : IDisposable
         config.Projects["DEMO"] = new ProjectConfig
         {
             Project = "DEMO", Product = "E3D", Module3d = "DESIGN", Module = "DESIGN", Mdb = "/DEMO", User = "SYSTEM",
-            Auth = "password", Init = @"C:\AVEVA\E3Dinit.cmd", Mon = @"C:\AVEVA\mon.exe",
+            Auth = "password", Init = @"C:\Program Files\AVEVA\E3Dinit.cmd", Mon = @"C:\Program Files\AVEVA\mon.exe",
         };
         Store.Save(config);
 

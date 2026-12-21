@@ -25,7 +25,7 @@ The result is `manager/Nexus.Manager/bin/Release/net10.0/win-x64/publish/nexus.e
 ## Register in Claude Code
 
 ```
-claude mcp add nexus --scope user -- C:\path\to\nexus.exe mcp
+claude mcp add nexus --scope user -- "C:\Program Files\Nexus\nexus.exe" mcp
 ```
 
 Remove the old Python `nexus` server first (or give one of the two another name). Logs go to stderr only;
