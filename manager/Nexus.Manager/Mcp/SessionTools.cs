@@ -15,8 +15,8 @@ public sealed class SessionTools(ISessionSource sessions, SessionSelector select
 
     [McpServerTool(Name = "list_sessions", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("""
-        List the E3D sessions registered with the Nexus Manager: id, project, mdb, module, user, port, graphical,
-        writable, age, and active (the session tool calls go to when they pass no `session`).
+        List the E3D sessions registered with the Nexus Manager: id, project, mdb, module, user, nexus (on, or off:
+        tools cannot reach it until the user switches it on), port, graphical, writable, age, and active (the session tool calls go to when they pass no `session`).
 
         Call this first when several E3D are open, then use_session or pass `session` to the other tools.
         """)]

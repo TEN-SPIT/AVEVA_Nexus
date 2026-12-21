@@ -15,7 +15,9 @@ public static class CommandLine
 
           mcp                         MCP server on stdio for Claude Code (also runs the session registry)
           serve                       session registry only, no MCP (to keep it running in the background)
-          sessions                    list the E3D sessions registered with the running Manager
+          sessions                    list the open E3D sessions, and whether Nexus is on in each
+          enable [session]            switch Nexus on in an open E3D session (id, start of the id, or PROJECT/MODULE)
+          disable [session]           switch Nexus off in it; E3D stays open
           project list                list the configured projects
           project add <name> [options]
                                       add or replace a project: --project --mdb --module --module3d --user
@@ -38,6 +40,9 @@ public static class CommandLine
                 return await ServeAsync(names);
             case "sessions":
                 return await SessionsCommand.RunAsync(new ControlClient(names), Console.Out, Console.Error);
+            case "enable" or "disable":
+                return await SessionsCommand.SwitchAsync(new ControlClient(names), args[0] == "enable",
+                    args.ElementAtOrDefault(1), Console.Out, Console.Error);
             case "project":
                 return ProjectCommand.Run(args[1..], ConfigStore.FromEnvironment(), Console.Out, Console.Error);
             case null or "help" or "-h" or "--help":

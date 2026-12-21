@@ -80,6 +80,61 @@ public class RegistryTests
     }
 
     [Fact]
+    public void A_session_with_nexus_off_registers_without_a_port_and_comes_on_with_an_update()
+    {
+        Assert.Equal("ack", handler.Handle("""{"type":"register","sessionId":"s1","pid":1,"port":0,"baseUrl":null,"enabled":false}""")?.Type);
+        var off = Assert.Single(registry.Live());
+        Assert.Equal((false, 0, ""), (off.Enabled, off.Port, off.BaseUrl));
+
+        Assert.Equal("error", handler.Handle("""{"type":"update","sessionId":"s1","enabled":true,"port":5000,"baseUrl":"http://10.0.0.5:5000"}""")?.Type);
+        Assert.False(Assert.Single(registry.Live()).Enabled);
+
+        Assert.Null(handler.Handle("""{"type":"update","sessionId":"s1","enabled":true,"port":5000,"baseUrl":"http://localhost:5000/"}"""));
+        var on = Assert.Single(registry.Live());
+        Assert.Equal((true, 5000, "http://localhost:5000"), (on.Enabled, on.Port, on.BaseUrl));
+    }
+
+    [Fact]
+    public async Task Switch_asks_the_add_in_and_waits_for_its_update()
+    {
+        var sent = new List<PipeMessage>();
+        RegistrationHandler? linked = null;
+        linked = new RegistrationHandler(registry, (m, _) =>
+        {
+            sent.Add(m);
+            linked!.Handle("""{"type":"update","sessionId":"s1","enabled":false,"port":0,"baseUrl":null,"error":null}""");
+            return Task.CompletedTask;
+        });
+        linked.Handle(Register.ReplaceLineEndings(""));
+
+        var session = await registry.SwitchAsync("s1", false, TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.False(session.Enabled);
+        Assert.Equal(PipeMessage.Switch("s1", false), Assert.Single(sent));
+        await registry.SwitchAsync("s1", false, TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.Single(sent); // already off: nothing to ask
+    }
+
+    [Fact]
+    public async Task Switch_reports_the_reason_silence_and_unknown_sessions()
+    {
+        RegistrationHandler? linked = null;
+        linked = new RegistrationHandler(registry, (_, _) =>
+        {
+            linked!.Handle("""{"type":"update","sessionId":"s1","enabled":true,"port":5123,"error":"a run is active"}""");
+            return Task.CompletedTask;
+        });
+        linked.Handle(Register.ReplaceLineEndings(""));
+        async Task<string> Fail(string id, int ms) => (await Assert.ThrowsAsync<InvalidOperationException>(
+            () => registry.SwitchAsync(id, false, TimeSpan.FromMilliseconds(ms), CancellationToken.None))).Message;
+
+        Assert.Equal("a run is active", await Fail("s1", 5000));
+        Assert.Contains("No session", await Fail("nobody", 100));
+        new RegistrationHandler(registry, (_, _) => Task.CompletedTask).Handle(Register.ReplaceLineEndings(""));
+        Assert.Contains("did not confirm", await Fail("s1", 100));
+    }
+
+    [Fact]
     public void Bye_drops_the_session()
     {
         handler.Handle(Register);

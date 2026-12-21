@@ -74,6 +74,26 @@ public sealed class EndToEndTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Nexus_is_switched_off_over_the_control_pipe()
+    {
+        await using var pipe = new NamedPipeClientStream(".", names.Registry, PipeDirection.InOut, PipeOptions.Asynchronous);
+        await pipe.ConnectAsync(5000);
+        var connection = new LineConnection(pipe);
+        await connection.WriteAsync(new { type = "register", sessionId = "sw", pid = Environment.ProcessId, port = addIn.Port },
+            CancellationToken.None);
+        await connection.ReadLineAsync(CancellationToken.None);
+
+        var switching = new ControlClient(names).SwitchAsync("sw", false);
+        Assert.Equal("""{"type":"disable","sessionId":"sw"}""", await connection.ReadLineAsync(CancellationToken.None));
+        await connection.WriteAsync(new { type = "update", sessionId = "sw", enabled = false, port = 0 }, CancellationToken.None);
+
+        Assert.False((await switching)!.Enabled);
+        Assert.False(Assert.Single(await second.ListAsync(CancellationToken.None)).Enabled);
+        Assert.Contains("No session", (await Assert.ThrowsAsync<InvalidOperationException>(
+            () => new ControlClient(names).SwitchAsync("nobody", true))).Message);
+    }
+
+    [Fact]
     public async Task Closing_the_pipe_drops_the_session()
     {
         var pipe = new NamedPipeClientStream(".", names.Registry, PipeDirection.InOut, PipeOptions.Asynchronous);

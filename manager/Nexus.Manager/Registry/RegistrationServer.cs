@@ -8,7 +8,7 @@ public sealed class RegistrationServer(SessionRegistry registry)
     public async Task ServeAsync(Stream stream, CancellationToken ct)
     {
         var connection = new LineConnection(stream);
-        var handler = new RegistrationHandler(registry);
+        var handler = new RegistrationHandler(registry, connection.WriteAsync);
         try
         {
             while (await connection.ReadLineAsync(ct) is { } line)

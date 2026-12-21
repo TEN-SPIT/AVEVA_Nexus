@@ -58,6 +58,19 @@ public class SessionSelectorTests
     }
 
     [Fact]
+    public async Task Sessions_with_nexus_off_are_never_chosen()
+    {
+        var off = Sessions.Make("aaaa-1") with { Enabled = false, Port = 0, BaseUrl = "" };
+        var selector = new SessionSelector(new FixedSessions(off, Sessions.Make("bbbb-2", 5002)));
+
+        Assert.Equal("bbbb-2", (await selector.ResolveAsync(null, None)).SessionId);
+        Assert.Contains("Nexus is off", (await Assert.ThrowsAsync<McpException>(() => selector.ResolveAsync("aaaa", None))).Message);
+        Assert.Contains("Nexus is off", (await Assert.ThrowsAsync<McpException>(() => selector.UseAsync("aaaa", None))).Message);
+        Assert.Contains("off in every", (await Assert.ThrowsAsync<McpException>(
+            () => new SessionSelector(new FixedSessions(off)).ResolveAsync(null, None))).Message);
+    }
+
+    [Fact]
     public async Task Use_session_sticks_until_that_session_is_gone()
     {
         var source = new FixedSessions(Sessions.Make("aaaa-1"), Sessions.Make("bbbb-2", 5002));

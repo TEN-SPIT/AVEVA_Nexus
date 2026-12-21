@@ -10,9 +10,22 @@ public sealed class LineConnection(Stream stream)
     private readonly StreamReader reader = new(stream, Utf8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
     private readonly StreamWriter writer = new(stream, Utf8, leaveOpen: true) { NewLine = "\n", AutoFlush = true };
 
+    private readonly SemaphoreSlim writing = new(1, 1);
+
     /// <summary>The next line, or null at end of stream.</summary>
     public ValueTask<string?> ReadLineAsync(CancellationToken ct) => reader.ReadLineAsync(ct);
 
-    public Task WriteAsync<T>(T message, CancellationToken ct) =>
-        writer.WriteLineAsync(JsonSerializer.Serialize(message, Json.Options).AsMemory(), ct);
+    /// <summary>Writes one line; callers on several threads take turns.</summary>
+    public async Task WriteAsync<T>(T message, CancellationToken ct)
+    {
+        await writing.WaitAsync(ct);
+        try
+        {
+            await writer.WriteLineAsync(JsonSerializer.Serialize(message, Json.Options).AsMemory(), ct);
+        }
+        finally
+        {
+            writing.Release();
+        }
+    }
 }

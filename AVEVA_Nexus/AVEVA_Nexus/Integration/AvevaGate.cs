@@ -101,6 +101,13 @@ namespace AVEVA_Nexus.Integration
             Volatile.Write(ref _ui, context);
         }
 
+        // For a Start that may come from any thread (the Manager's "enable"): a thread without an interface context
+        // must not turn a graphical session back to direct mode.
+        public static void CaptureUiContextIfAny(SynchronizationContext context)
+        {
+            if (context != null) CaptureUiContext(context);
+        }
+
         public static void Reset()
         {
             Volatile.Write(ref _ui, null);

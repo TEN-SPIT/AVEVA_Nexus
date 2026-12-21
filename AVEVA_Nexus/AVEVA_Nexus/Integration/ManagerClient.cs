@@ -36,10 +36,14 @@ namespace AVEVA_Nexus.Integration
             public string Module;
             public string Mdb;
             public bool Writable;
+            public bool Enabled = true;
+            public int Port;
+            public string BaseUrl;
 
             public bool SameAs(SessionState other)
             {
-                return other != null && Module == other.Module && Mdb == other.Mdb && Writable == other.Writable;
+                return other != null && Module == other.Module && Mdb == other.Mdb && Writable == other.Writable
+                    && Enabled == other.Enabled && Port == other.Port && BaseUrl == other.BaseUrl;
             }
         }
 
@@ -49,8 +53,12 @@ namespace AVEVA_Nexus.Integration
             public Func<Stream> Connect;
             // The register message, built again at each connection, on the client's thread. Required.
             public Func<RegisterMessage> BuildRegister;
-            // Current module/MDB/mode, read after each heartbeat; null (or a null result) means "skip this time".
+            // Current state, read after each heartbeat; null (or a null result) means "skip this time". A null
+            // Module or Mdb means "not read now": the last known value stands.
             public Func<SessionState> ReadState;
+            // Starts (true) or stops (false) the HTTP listener when the Manager asks; throws when it cannot.
+            // Called on a thread-pool thread, one request at a time. Null: such requests are refused.
+            public Action<bool> SetEnabled;
             public int HeartbeatMs = ManagerProtocol.HeartbeatSeconds * 1000;
             public int ReconnectMs = ManagerProtocol.ReconnectSeconds * 1000;
         }
@@ -66,6 +74,7 @@ namespace AVEVA_Nexus.Integration
         readonly string _sessionId;
         readonly ManualResetEvent _stopEvent = new ManualResetEvent(false);
         readonly AutoResetEvent _refreshNow = new AutoResetEvent(false);
+        readonly object _enabling = new object();
         readonly object _write = new object();   // guards _stream, _registered, _stopped, _last, _thread
         Stream _stream;
         bool _registered;
@@ -183,7 +192,11 @@ namespace AVEVA_Nexus.Integration
                 RegisterMessage register = BuildRegister();
                 if (!Send(register, true)) return;
                 Interlocked.Increment(ref _registrations);
-                lock (_write) _last = new SessionState { Module = register.Module, Mdb = register.Mdb, Writable = register.Writable };
+                lock (_write) _last = new SessionState
+                {
+                    Module = register.Module, Mdb = register.Mdb, Writable = register.Writable,
+                    Enabled = register.Enabled, Port = register.Port, BaseUrl = register.BaseUrl,
+                };
                 Note("Registered with the Nexus Manager: session " + _sessionId + ", port " + register.Port);
 
                 var waits = new WaitHandle[] { _stopEvent, disconnected, _refreshNow };
@@ -243,17 +256,13 @@ namespace AVEVA_Nexus.Integration
                         if (state == null) return;
                         lock (_write)
                         {
-                            if (state.SameAs(_last)) return;
-                            if (Send(new UpdateMessage
+                            if (_last != null)
                             {
-                                SessionId = _sessionId,
-                                Module = state.Module,
-                                Mdb = state.Mdb,
-                                Writable = state.Writable,
-                            }, false))
-                            {
-                                _last = state;
+                                state.Module = state.Module ?? _last.Module;
+                                state.Mdb = state.Mdb ?? _last.Mdb;
                             }
+                            if (state.SameAs(_last)) return;
+                            if (Send(UpdateOf(state, null), false)) _last = state;
                         }
                     }
                     catch (Exception ex) { Note("Nexus Manager: session state not read (" + ex.Message + ")"); }
@@ -265,6 +274,47 @@ namespace AVEVA_Nexus.Integration
                 Volatile.Write(ref _refreshing, 0);
                 Log(ex);
             }
+        }
+
+        UpdateMessage UpdateOf(SessionState state, string error)
+        {
+            return new UpdateMessage
+            {
+                SessionId = _sessionId,
+                Module = state.Module,
+                Mdb = state.Mdb,
+                Writable = state.Writable,
+                Enabled = state.Enabled,
+                Port = state.Port,
+                BaseUrl = state.BaseUrl,
+                Error = error,
+            };
+        }
+
+        // Off the reader thread: starting the listener waits for E3D, and the pipe must keep being read meanwhile.
+        void OnSetEnabled(bool enabled)
+        {
+            Task.Run(() =>
+            {
+                lock (_enabling)
+                {
+                    try
+                    {
+                        Action<bool> set = _options.SetEnabled;
+                        if (set == null) throw new InvalidOperationException("this add-in cannot switch Nexus on or off");
+                        set(enabled);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log(ex);
+                        lock (_write)
+                        {
+                            if (_last != null) Send(UpdateOf(_last, ex.Message), false);
+                        }
+                    }
+                    RequestRefresh();
+                }
+            });
         }
 
         void SendBye()
@@ -360,6 +410,10 @@ namespace AVEVA_Nexus.Integration
                     LastManagerError = (string)message["message"];
                     NexusLogger.Info("Nexus Manager error: " + LastManagerError);
                 }
+                else if (type == ManagerMessageTypes.Enable || type == ManagerMessageTypes.Disable)
+                {
+                    if ((string)message["sessionId"] == _sessionId) OnSetEnabled(type == ManagerMessageTypes.Enable);
+                }
             }
             catch (Exception ex) { Note("Nexus Manager sent an unreadable line (" + ex.Message + ")"); }
         }
@@ -442,7 +496,7 @@ namespace AVEVA_Nexus.Integration
         // fails the session still registers, with project/mdb/module/user/e3dVersion null.
         public static RegisterMessage BuildRegister(string sessionId, Func<SessionInfo> readInfo,
             Func<string, string> environment, int pid, string prefix, bool graphical, Func<bool> isWritable,
-            string addinVersion)
+            string addinVersion, bool enabled = true)
         {
             SessionInfo info = null;
             try { info = readInfo(); }
@@ -453,7 +507,7 @@ namespace AVEVA_Nexus.Integration
             catch (Exception ex) { Log(ex); }
 
             int port = 0;
-            try { port = RequestGuards.PortOfPrefix(prefix); }
+            try { if (enabled) port = RequestGuards.PortOfPrefix(prefix); }
             catch (Exception ex) { Log(ex); }
 
             return new RegisterMessage
@@ -462,7 +516,7 @@ namespace AVEVA_Nexus.Integration
                 LaunchId = EmptyToNull(environment(ManagerProtocol.LaunchIdVariable)),
                 Pid = pid,
                 Port = port,
-                BaseUrl = PortSelection.BaseUrlOf(prefix),
+                BaseUrl = enabled ? PortSelection.BaseUrlOf(prefix) : null,
                 Token = EmptyToNull(environment("NEXUS_TOKEN")),
                 Project = info == null ? null : info.Project,
                 Mdb = info == null ? null : info.Mdb,
@@ -472,6 +526,7 @@ namespace AVEVA_Nexus.Integration
                 Graphical = graphical,
                 Writable = writable,
                 AddinVersion = addinVersion,
+                Enabled = enabled,
             };
         }
 
@@ -480,31 +535,49 @@ namespace AVEVA_Nexus.Integration
             return string.IsNullOrEmpty(value) ? null : value;
         }
 
-        // ---- The process-wide client of the running HTTP listener ---------------------------------------------
+        // ---- The process-wide client ---------------------------------------------------------------------------
+        //
+        // Resident (the add-in was loaded by E3D, see AVEVA_Nexux_Addin): one client for the life of the process. The
+        // session stays registered while the HTTP listener is off, so the Manager can list it and switch Nexus on and
+        // off. Not resident (the DLL was only imported by a PML macro): the client lives as long as the listener.
 
         static readonly object CurrentLock = new object();
         static ManagerClient _current;
+        static bool _resident;
+
+        // Address of the running listener, or null when it is off.
+        static Func<string> _runningPrefix = () => null;
+        static Action<bool> _setEnabled;
 
         public static ManagerClient Current { get { return Volatile.Read(ref _current); } }
 
-        // Called by HostConfig.Start() once the listener runs. A new session id per listener start; a second call
-        // while a client runs (Start on a running gateway) does nothing. Never throws.
-        public static void StartForHost(string prefix, bool graphical, string addinVersion)
+        // Called by HostConfig.Start() once the listener runs, and by the add-in when E3D loads it (resident). A
+        // second call only reports the new state (listener on, address). Never throws.
+        public static void StartForHost(Func<string> runningPrefix, Action<bool> setEnabled, bool graphical,
+            string addinVersion, bool resident = false)
         {
             try
             {
                 lock (CurrentLock)
                 {
-                    if (_current != null) return;
+                    _runningPrefix = runningPrefix;
+                    _setEnabled = setEnabled;
+                    if (resident) _resident = true;
+                    if (_current != null) { _current.RequestRefresh(); return; }
                     Func<string, string> environment = Environment.GetEnvironmentVariable;
                     string sessionId = Guid.NewGuid().ToString();
                     int pid = Process.GetCurrentProcess().Id;
                     var client = new ManagerClient(sessionId, new Options
                     {
                         Connect = DefaultConnector(PipeNameFrom(environment), 1000),
-                        BuildRegister = () => BuildRegister(sessionId, () => new SessionService().Info(), environment,
-                            pid, prefix, graphical, () => !ReadOnlyMode.IsOn, addinVersion),
+                        BuildRegister = () =>
+                        {
+                            string prefix = _runningPrefix();
+                            return BuildRegister(sessionId, () => new SessionService().Info(), environment,
+                                pid, prefix, graphical, () => !ReadOnlyMode.IsOn, addinVersion, prefix != null);
+                        },
                         ReadState = ReadHostState,
+                        SetEnabled = on => _setEnabled(on),
                     });
                     Volatile.Write(ref _current, client);
                     client.Start();
@@ -513,7 +586,17 @@ namespace AVEVA_Nexus.Integration
             catch (Exception ex) { Log(ex); }
         }
 
-        // Called by HostConfig.Stop() and when the add-in unloads: bye, then stop. Never throws.
+        // Called by HostConfig.Stop() after the listener stopped: a resident session stays registered, as off.
+        public static void HostStopped()
+        {
+            bool resident;
+            lock (CurrentLock) resident = _resident;
+            if (!resident) { StopCurrent(); return; }
+            ManagerClient client = Current;
+            if (client != null) client.RequestRefresh();
+        }
+
+        // The add-in unloads: bye, then stop. Never throws.
         public static void StopCurrent()
         {
             try
@@ -529,13 +612,28 @@ namespace AVEVA_Nexus.Integration
             catch (Exception ex) { Log(ex); }
         }
 
-        // Skips the read while the gate is busy or stuck: a heartbeat-driven read must not queue behind real work.
+        // Does not ask E3D while the gate is busy or stuck (a heartbeat-driven read must not queue behind real work);
+        // the listener's state is known without E3D and is always reported.
         static SessionState ReadHostState()
         {
+            string prefix = _runningPrefix();
+            var state = new SessionState
+            {
+                Writable = !ReadOnlyMode.IsOn,
+                Enabled = prefix != null,
+                Port = prefix == null ? 0 : RequestGuards.PortOfPrefix(prefix),
+                BaseUrl = prefix == null ? null : PortSelection.BaseUrlOf(prefix),
+            };
             GateState gate = AvevaGate.State();
-            if (gate.Busy || gate.Stuck) return null;
-            SessionInfo info = new SessionService().Info();
-            return new SessionState { Module = info.Module, Mdb = info.Mdb, Writable = !info.ReadOnly };
+            if (gate.Busy || gate.Stuck) return state;
+            try
+            {
+                SessionInfo info = new SessionService().Info();
+                state.Module = info.Module;
+                state.Mdb = info.Mdb;
+            }
+            catch (Exception) { /* E3D did not answer now: keep the last module and MDB */ }
+            return state;
         }
     }
 }

@@ -22,6 +22,12 @@ dotnet publish manager/Nexus.Manager -c Release -r win-x64 --self-contained
 The result is `manager/Nexus.Manager/bin/Release/net10.0/win-x64/publish/nexus.exe`. Tests run on any OS:
 `dotnet test manager`.
 
+## Load the add-in in every E3D
+
+`scripts/register-addin.ps1 -Runtime <runtime dir> -AddinsDir <folder in CAF_ADDINS_PATH>` makes Design and Paragon
+load Nexus when they start, from any icon that uses that `CAF_ADDINS_PATH`. It adds two files of its own and changes
+none; `-Unregister` removes them. Run it again after each deploy.
+
 ## Register in Claude Code
 
 ```
@@ -37,7 +43,9 @@ Remove the old Python `nexus` server first (or give one of the two another name)
 |---|---|
 | `nexus mcp` | MCP server on stdio. Also runs the session registry in-process (see below). |
 | `nexus serve` | registry only, no MCP; fails if another Manager already owns the pipe. |
-| `nexus sessions` | table of the live sessions, asked to the running Manager over the control pipe. |
+| `nexus sessions` | table of the open E3D sessions and whether Nexus is on in each, asked to the running Manager over the control pipe. Also names the E3D processes open without the add-in. |
+| `nexus enable [session]` | switch Nexus on in an open E3D, without restarting it. The session is an id, the start of one, or `PROJECT/MODULE`; it can be left out when only one is open. |
+| `nexus disable [session]` | switch Nexus off in it. E3D stays open and the session stays in the list. |
 | `nexus project list` | projects in the config file. |
 | `nexus project add <name> [--project P] [--mdb /M] [--module M] [--module3d M] [--user U] [--auth A] [--product P] [--init path] [--mon path]` | add or replace a project. |
 | `nexus project remove <name>` | remove a project. |
@@ -71,7 +79,8 @@ A tool call goes to:
 2. else the session chosen with `use_session`, while it is alive;
 3. else the only live session.
 
-Otherwise the call fails with a list of the sessions.
+Sessions with Nexus off are never chosen, and naming one fails: only the user switches Nexus on (there is no MCP
+tool for it). Otherwise the call fails with a list of the sessions.
 
 A session disappears when its pipe closes, on `bye`, or when its process no longer exists. One that sent nothing
 for 15 s is left out of the list until its next heartbeat (a busy E3D comes back by itself).

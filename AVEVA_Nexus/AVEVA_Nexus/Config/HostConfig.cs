@@ -39,7 +39,7 @@ namespace AVEVA_Nexus.Config
             // hang in "direct" mode and worked in "ui-thread" mode). NEXUS_UI_DISPATCH=0 turns it off.
             // NEXUS_UI_DISPATCH: "0" off; unset/"auto"/"1" = on whenever this thread has a real message-loop
             // context (graphical session), direct otherwise; see AvevaGate.SelectUiContext.
-            AvevaGate.CaptureUiContext(AvevaGate.SelectUiContext(
+            AvevaGate.CaptureUiContextIfAny(AvevaGate.SelectUiContext(
                 Environment.GetEnvironmentVariable("NEXUS_UI_DISPATCH"),
                 System.Threading.SynchronizationContext.Current));
             // NEXUS_GATE_BUSY_MS / NEXUS_GATE_UI_MS / NEXUS_GATE_STUCK_MS override the gate timeouts.
@@ -49,13 +49,23 @@ namespace AVEVA_Nexus.Config
 
             // Register with the Nexus Manager, if one runs (background thread: never blocks or throws here; it
             // retries every 10 s when there is no Manager). Prefix is now the address really bound.
-            ManagerClient.StartForHost(SimpleHttpServer.Prefix, AvevaGate.Mode == "ui-thread",
-                AVEVA_Nexus.Models.HealthInfo.VersionOf(typeof(HostConfig).Assembly));
+            ConnectManager(false);
 
             // Best effort: take the real databases into the guard now (all Blocked) so the panel and the first
             // request see them. A failure here never stops Nexus: the guard also starts lazily on first use.
             try { AVEVA_Nexus.Guard.GuardStartup.EnsureStarted(Providers.Create()); }
             catch (Exception ex) { try { AVEVA_Nexus.Logging.NexusLogger.Error(ex); } catch { } }
+        }
+
+        // Registers this session with the Nexus Manager. resident: E3D loaded the add-in, so the session stays
+        // registered while Nexus is off and the Manager can switch it on.
+        internal static void ConnectManager(bool resident)
+        {
+            ManagerClient.StartForHost(
+                () => _host != null && _host.IsRunning ? SimpleHttpServer.Prefix : null,
+                on => { if (on) new HostConfig().Start(); else new HostConfig().Stop(); },
+                AvevaGate.Mode == "ui-thread",
+                AVEVA_Nexus.Models.HealthInfo.VersionOf(typeof(HostConfig).Assembly), resident);
         }
 
         // "ui-thread" (E3D calls run on the interface thread) or "direct" (on the request thread).
@@ -69,14 +79,13 @@ namespace AVEVA_Nexus.Config
         public void Stop()
         {
             AVEVA_Nexus.Guard.HostConfigGuard.EnsureOutsideRun("Stop");
-            // Tell the Nexus Manager first (bye), while the listener still answers. Never throws.
-            ManagerClient.StopCurrent();
             // Permissions die with the Nexus session even if stopping the listener throws: nothing stays granted,
             // the panel's cookies are void, and the next Start re-reads the databases.
             AVEVA_Nexus.Guard.GuardStartup.StopSession(
                 () => _host?.Stop(),
                 () => SimpleHttpServer.Panel.Revoke(),
-                AVEVA_Nexus.Guard.GuardStartup.Clear);
+                AVEVA_Nexus.Guard.GuardStartup.Clear,
+                ManagerClient.HostStopped);
         }
 
         // True while the gateway is listening (so a button can tell "already started" from "stopped").

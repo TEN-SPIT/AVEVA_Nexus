@@ -83,6 +83,8 @@ namespace Nexus.Tests
             }
         }
 
+        sealed class LoopContext : SynchronizationContext { }
+
         static string NewPipeName()
         {
             return "nexus-test-" + Guid.NewGuid().ToString("N").Substring(0, 12);
@@ -93,10 +95,11 @@ namespace Nexus.Tests
             public volatile string Module = "Design";
             public volatile string Mdb = "/TST-MDB";
             public volatile bool Writable;
+            public volatile bool Enabled = true;
         }
 
         static ManagerClient NewClient(string pipe, Session session, Func<Stream> connect = null,
-            Func<RegisterMessage> register = null)
+            Func<RegisterMessage> register = null, Action<bool> setEnabled = null)
         {
             return new ManagerClient("sid-1", new ManagerClient.Options
             {
@@ -108,8 +111,10 @@ namespace Nexus.Tests
                 }),
                 ReadState = () => new ManagerClient.SessionState
                 {
-                    Module = session.Module, Mdb = session.Mdb, Writable = session.Writable
+                    Module = session.Module, Mdb = session.Mdb, Writable = session.Writable, Enabled = session.Enabled,
+                    Port = session.Enabled ? 5555 : 0, BaseUrl = session.Enabled ? "http://localhost:5555/" : null,
                 },
+                SetEnabled = setEnabled,
                 HeartbeatMs = 100,
                 ReconnectMs = 100,
             });
@@ -272,6 +277,89 @@ namespace Nexus.Tests
                     }
                     finally { client.Stop(); }
                 }
+            });
+
+            Program.Run("ManagerClient_switches_the_listener_when_the_manager_asks_and_reports_it", () =>
+            {
+                string name = NewPipeName();
+                var session = new Session();
+                using (var manager = new FakeManager(name))
+                {
+                    ManagerClient client = NewClient(name, session, setEnabled: on => session.Enabled = on);
+                    client.Start();
+                    try
+                    {
+                        Check.True(manager.WaitForClient(), "connected");
+                        Check.True(manager.NextOf("register") != null, "register");
+                        manager.Send("{\"type\":\"disable\",\"sessionId\":\"someone-else\"}");
+                        Check.True(manager.NextOf("update", 400) == null, "another session's request is ignored");
+                        manager.Send(ManagerClient.Serialize(new DisableMessage { SessionId = "sid-1" }));
+                        JObject up = manager.NextOf("update");
+                        Check.True(up != null && !(bool)up["enabled"] && (int)up["port"] == 0, "reported off, no port");
+                        Check.True(up != null && up["error"].Type == JTokenType.Null, "no error");
+                        Check.True(client.IsRegistered, "still registered while off");
+                        manager.Send(ManagerClient.Serialize(new EnableMessage { SessionId = "sid-1" }));
+                        up = manager.NextOf("update");
+                        Check.True(up != null && (bool)up["enabled"] && (int)up["port"] == 5555, "reported on, with its port");
+                    }
+                    finally { client.Stop(); }
+                }
+            });
+
+            Program.Run("ManagerClient_reports_why_the_listener_could_not_be_switched", () =>
+            {
+                string name = NewPipeName();
+                using (var manager = new FakeManager(name))
+                {
+                    ManagerClient client = NewClient(name, new Session(),
+                        setEnabled: on => { throw new InvalidOperationException("a run is active"); });
+                    client.Start();
+                    try
+                    {
+                        Check.True(manager.WaitForClient(), "connected");
+                        Check.True(manager.NextOf("register") != null, "register");
+                        manager.Send(ManagerClient.Serialize(new DisableMessage { SessionId = "sid-1" }));
+                        JObject up = manager.NextOf("update");
+                        Check.True(up != null && (string)up["error"] == "a run is active", "the reason");
+                        Check.True(up != null && (bool)up["enabled"], "still on");
+                    }
+                    finally { client.Stop(); }
+                }
+            });
+
+            Program.Run("ManagerClient_keeps_the_last_module_when_E3D_cannot_be_read", () =>
+            {
+                string name = NewPipeName();
+                var session = new Session();
+                using (var manager = new FakeManager(name))
+                {
+                    ManagerClient client = NewClient(name, session);
+                    client.Start();
+                    try
+                    {
+                        Check.True(manager.WaitForClient(), "connected");
+                        Check.True(manager.NextOf("register") != null, "register");
+                        session.Module = null;
+                        session.Mdb = null;
+                        session.Writable = true;
+                        JObject up = manager.NextOf("update");
+                        Check.True(up != null && (string)up["module"] == "Design" && (string)up["mdb"] == "/TST-MDB", "kept");
+                    }
+                    finally { client.Stop(); }
+                }
+            });
+
+            Program.Run("AvevaGate_CaptureUiContextIfAny_never_goes_back_to_direct", () =>
+            {
+                try
+                {
+                    AvevaGate.CaptureUiContextIfAny(null);
+                    Check.Equal("direct", AvevaGate.Mode, "nothing captured");
+                    AvevaGate.CaptureUiContextIfAny(new LoopContext());
+                    AvevaGate.CaptureUiContextIfAny(null);
+                    Check.Equal("ui-thread", AvevaGate.Mode, "kept");
+                }
+                finally { AvevaGate.Reset(); }
             });
 
             Program.Run("ManagerClient_sends_bye_on_stop_and_writes_nothing_after", () =>
@@ -486,6 +574,42 @@ namespace Nexus.Tests
                     server.Stop();
                     Environment.SetEnvironmentVariable("NEXUS_PORT", oldPort);
                     field.SetValue(null, oldPrefix);   // other suites read the default port
+                }
+            });
+
+            Program.Run("SimpleHttpServer_moves_to_an_address_chosen_after_the_automatic_start", () =>
+            {
+                FieldInfo field = typeof(SimpleHttpServer).GetField("_prefix", BindingFlags.NonPublic | BindingFlags.Static);
+                FieldInfo isExplicit = typeof(SimpleHttpServer).GetField("_prefixIsExplicit", BindingFlags.NonPublic | BindingFlags.Static);
+                string oldPrefix = SimpleHttpServer.Prefix;
+                object oldExplicit = isExplicit.GetValue(null);
+                string oldPort = Environment.GetEnvironmentVariable("NEXUS_PORT");
+                var server = new SimpleHttpServer();
+                try
+                {
+                    Environment.SetEnvironmentVariable("NEXUS_PORT", null);
+                    isExplicit.SetValue(null, false);
+                    server.Start();
+                    string automatic = SimpleHttpServer.Prefix;
+                    server.Start();
+                    Check.Equal(automatic, SimpleHttpServer.Prefix, "a second start changes nothing");
+                    int port = PortSelection.PickFreeLoopbackPort();
+                    SimpleHttpServer.Prefix = PortSelection.LoopbackPrefix(port);
+                    server.Start();
+                    Check.True(server.IsRunning, "running");
+                    using (var client = new System.Net.Http.HttpClient())
+                    {
+                        Check.True(client.GetAsync(PortSelection.LoopbackPrefix(port) + "api/Health").Result.IsSuccessStatusCode,
+                            "answers on the chosen address");
+                        Check.Throws<AggregateException>(() => client.GetAsync(automatic + "api/Health").Result.Dispose(), "left the first one");
+                    }
+                }
+                finally
+                {
+                    server.Stop();
+                    Environment.SetEnvironmentVariable("NEXUS_PORT", oldPort);
+                    isExplicit.SetValue(null, oldExplicit);
+                    field.SetValue(null, oldPrefix);
                 }
             });
 

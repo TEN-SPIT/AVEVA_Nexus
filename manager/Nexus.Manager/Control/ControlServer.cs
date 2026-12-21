@@ -14,18 +14,28 @@ public sealed class ControlServer(SessionRegistry registry)
     {
         var connection = new LineConnection(stream);
         while (await connection.ReadLineAsync(ct) is { } line)
-            await connection.WriteAsync(Answer(line), ct);
+            await connection.WriteAsync(await AnswerAsync(line, ct), ct);
     }
 
-    private ControlResponse Answer(string line)
+    /// <summary>Longer than the add-in's own wait for E3D's interface thread (30 s).</summary>
+    public static readonly TimeSpan SwitchTimeout = TimeSpan.FromSeconds(35);
+
+    private async Task<ControlResponse> AnswerAsync(string line, CancellationToken ct)
     {
         try
         {
-            return JsonSerializer.Deserialize<ControlRequest>(line, Json.Options)?.Op switch
+            var request = JsonSerializer.Deserialize<ControlRequest>(line, Json.Options);
+            return request?.Op switch
             {
                 "list" => new ControlResponse(registry.Live()),
+                "enable" or "disable" => new ControlResponse(
+                    [await registry.SwitchAsync(request.SessionId ?? "", request.Op == "enable", SwitchTimeout, ct)]),
                 var op => new ControlResponse(Error: $"Unknown op '{op}'."),
             };
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException)
+        {
+            return new ControlResponse(Error: e.Message);
         }
         catch (JsonException e)
         {

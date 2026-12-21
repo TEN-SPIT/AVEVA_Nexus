@@ -16,6 +16,7 @@ namespace AVEVA_Nexus.Http
     {
         private HttpListener _listener;
         private CancellationTokenSource _cts;
+        private string _boundPrefix;
 
         public const string DefaultPrefix = "http://localhost:5000/";
 
@@ -62,6 +63,12 @@ namespace AVEVA_Nexus.Http
         {
             // Starting twice used to replace the listener and the cancellation token under the loop that
             // was already serving, which broke it. Starting a running gateway is now a no-op.
+            // Except when somebody chose another address since (a start macro with SetPrefix after the automatic
+            // start on a free port): the gateway moves there.
+            if (IsRunning && _prefixIsExplicit && !string.Equals(_boundPrefix, Prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                Stop();
+            }
             if (IsRunning)
             {
                 Console.WriteLine("HTTP Server already running, Start ignored");
@@ -93,6 +100,7 @@ namespace AVEVA_Nexus.Http
 
             _cts = cts;
             _listener = listener;
+            _boundPrefix = Prefix;
 
             // The loop gets its own listener and token, so a Stop followed by a Start cannot
             // leave an old loop running against the new listener.
