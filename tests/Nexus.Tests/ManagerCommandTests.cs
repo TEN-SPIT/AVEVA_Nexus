@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using AVEVA_Nexus.Config;
 using AVEVA_Nexus.Guard;
 using AVEVA_Nexus.Http;
@@ -574,8 +575,9 @@ namespace Nexus.Tests
                         Check.True(up != null && !(bool)up["enabled"], "update on stop");
                         Check.Equal(null, ManagerClient.ListenerPrefix, "prefix cleared");
 
-                        ManagerClient.StopCurrent();   // the add-in unloads
+                        Task unload = Task.Run(() => ManagerClient.StopCurrent());   // the add-in unloads
                         JObject bye = manager.NextOf("bye");
+                        Check.True(unload.Wait(5000), "StopCurrent returns");
                         Check.True(bye != null && (string)bye["sessionId"] == (string)reg["sessionId"], "bye on unload");
                     }
 
@@ -588,8 +590,10 @@ namespace Nexus.Tests
                         Check.True(reg != null && (bool)reg["enabled"] && (int)reg["port"] == 51778, "register enabled");
                         Check.True(reg != null && (string)reg["sessionId"] == ManagerClient.ProcessSessionId,
                             "same session id for the whole add-in load");
-                        ManagerClient.ListenerStopping();
+                        // The bye is written while this Manager reads (a Windows pipe write waits for the reader).
+                        Task stopping = Task.Run(() => ManagerClient.ListenerStopping());
                         Check.True(manager.NextOf("bye") != null, "bye on stop without presence");
+                        Check.True(stopping.Wait(5000), "ListenerStopping returns");
                         ManagerClient.ListenerStopped();
                         Check.True(ManagerClient.Current == null, "client gone");
                     }

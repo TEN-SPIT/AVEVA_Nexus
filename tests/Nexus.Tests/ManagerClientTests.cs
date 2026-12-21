@@ -305,8 +305,11 @@ namespace Nexus.Tests
                     client.Start();
                     Check.True(manager.WaitForClient(), "connected");
                     Check.True(manager.NextOf("register") != null, "register");
-                    client.Stop();
+                    // Stop waits for the bye to be written, and on Windows a pipe write completes only once the
+                    // peer reads: stop on another thread while this Manager reads, as the real one always does.
+                    Task stop = Task.Run(() => client.Stop());
                     JObject bye = manager.NextOf("bye");
+                    Check.True(stop.Wait(5000), "stop returns");
                     Check.True(bye != null && (string)bye["sessionId"] == "sid-1", "bye with the session id");
                     Check.True(manager.Next(500) == null, "pipe closed after bye");
                     client.Stop();   // twice: nothing
