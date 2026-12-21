@@ -50,6 +50,18 @@ tr.err button { margin-left: 8px; padding: 0 6px; }
 .sw.off { background: var(--off-bg); color: var(--off); border-color: var(--line); }
 .sw.edit { background: var(--edit-bg); color: var(--edit); border-color: var(--edit); }
 .sw.ro { background: var(--off-bg); color: var(--text); border-color: var(--line); }
+form.launch { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; background: var(--surface); border: 1px solid var(--line); padding: 10px; }
+form.launch label { display: flex; flex-direction: column; gap: 2px; color: var(--muted); font-size: 12px; }
+input, select { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
+button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.state-starting { color: var(--edit); font-weight: 600; }
+.state-ready { color: var(--on); font-weight: 600; }
+.state-failed { color: var(--danger); font-weight: 600; }
+.state-stopped { color: var(--muted); }
+pre.log { margin: 4px 0 0; max-height: 220px; overflow: auto; white-space: pre-wrap; background: var(--bg); color: var(--text); padding: 6px; border: 1px solid var(--line); }
+dialog { border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); min-width: 320px; }
+dialog form { display: flex; flex-direction: column; gap: 8px; }
+dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
 </style>
 </head>
 <body>
@@ -62,10 +74,34 @@ tr.err button { margin-left: 8px; padding: 0 6px; }
   <h2 id="s-title"></h2>
   <p class="hint" id="s-hint"></p>
   <div id="sessions"></div>
+  <h2 id="n-title"></h2>
+  <p class="hint" id="n-hint"></p>
+  <form class="launch" id="launch-form">
+    <label><span id="l-project"></span><select id="f-project" required></select></label>
+    <label><span id="l-mdb"></span><input id="f-mdb" type="text" maxlength="80" autocomplete="off" spellcheck="false"></label>
+    <label><span id="l-module"></span><select id="f-module"></select></label>
+    <label><span id="l-mode"></span><select id="f-graphical"></select></label>
+    <button type="submit" class="primary" id="f-start"></button>
+  </form>
+  <div id="launch-error" class="bar stale hidden"></div>
+  <div id="launches"></div>
   <h2 id="p-title"></h2>
   <p class="hint" id="p-hint"></p>
   <div id="projects"></div>
 </main>
+<dialog id="cred-dialog">
+  <form id="cred-form" method="dialog">
+    <strong id="cred-title"></strong>
+    <span class="hint" id="cred-hint"></span>
+    <label><span id="cred-label"></span><input id="cred-password" type="password" autocomplete="new-password" maxlength="200"></label>
+    <div id="cred-error" class="bar stale hidden"></div>
+    <div class="row">
+      <button type="button" id="cred-remove"></button>
+      <button type="button" id="cred-cancel"></button>
+      <button type="submit" class="primary" id="cred-save"></button>
+    </div>
+  </form>
+</dialog>
 <script>
 (function () {
 'use strict';
@@ -89,12 +125,32 @@ const T = {
   permissionsOffHint: 'Enciende Nexus para ver los permisos',
   noSessions: 'No hay ninguna sesión de E3D con Nexus cargado. Abre E3D con el Manager en marcha.',
   projectsTitle: 'Proyectos',
-  projectsHint: 'Encender automáticamente: Nexus se enciende solo (en Lectura) en cada E3D de ese proyecto al abrirse.',
+  projectsHint: 'Encender automáticamente: Nexus se enciende solo (en Lectura) en cada E3D de ese proyecto al abrirse. Credenciales: la contraseña de E3D con la que el Manager abre sesiones.',
   colName: 'Nombre', colAuto: 'Encender automáticamente',
   noProjects: 'No hay proyectos configurados. Añádelos con nexus project add.',
   error: 'Error', close: 'Cerrar',
   requestFailed: 'Petición fallida', timeout: 'Tiempo de espera agotado', badLink: 'El enlace al panel no es válido',
-  popupBlocked: 'El navegador ha bloqueado la pestaña nueva'
+  popupBlocked: 'El navegador ha bloqueado la pestaña nueva',
+  colLaunched: 'Abierta por', launchedByManager: 'Manager', launchedByPerson: 'Persona',
+  closeSession: 'Cerrar', closing: 'Cerrando...',
+  confirmClose: 'Se cerrará este E3D (lo abrió el Manager). Lo que no esté guardado se perderá. ¿Cerrar?',
+  newTitle: 'Nueva sesión',
+  newHint: 'Abre un E3D del proyecto con Nexus encendido y en Lectura, con la contraseña guardada en Credenciales. Pasa a Edición desde la tabla de sesiones.',
+  fProject: 'Proyecto', fMdb: 'MDB (vacío: la del proyecto)', fModule: 'Módulo', fMode: 'Ventana',
+  moduleDefault: 'El del proyecto', withWindow: 'Con ventana', background: 'En segundo plano',
+  start: 'Abrir sesión', starting: 'Abriendo...',
+  launchesTitle: 'Sesiones abiertas desde el Manager',
+  colState: 'Estado', colTime: 'Tiempo', colMessage: 'Detalle',
+  stateStarting: 'Abriendo', stateReady: 'Lista', stateFailed: 'Fallida', stateStopped: 'Cerrada',
+  cancel: 'Cancelar', showLog: 'Ver registro', hideLog: 'Ocultar registro',
+  colLogin: 'Credenciales', credentials: 'Credenciales',
+  loginStored: 'Guardada', loginMissing: 'Falta', loginWindows: 'Windows',
+  credTitle: 'Contraseña de E3D', credHintPrefix: 'Proyecto', credHintUser: 'usuario',
+  credHintTail: 'Se guarda en el Administrador de credenciales de Windows; no se muestra nunca.',
+  credLabel: 'Contraseña', save: 'Guardar', remove: 'Borrar la guardada',
+  confirmRemove: '¿Borrar la contraseña guardada de este proyecto?',
+  noProjectsToLaunch: 'Añade un proyecto con nexus project add para poder abrir sesiones.',
+  seconds: 's'
 };
 
 const POLL_MS = 2000;
@@ -105,6 +161,8 @@ const errors = new Map();   // session id or 'p:'+project name -> message, kept 
 const pending = new Set();  // keys of commands in flight
 let sessions = [];
 let projects = [];
+let launches = [];
+const openLogs = new Set();  // launch ids whose log is shown
 let lastOk = null;
 
 function el(tag, attrs, children) {
@@ -149,10 +207,12 @@ function expired() {
 }
 
 async function refresh() {
-  const [s, p] = await Promise.all([
+  const [s, p, l] = await Promise.all([
     call('GET', '/api/sessions', null, READ_TIMEOUT_MS),
-    call('GET', '/api/projects', null, READ_TIMEOUT_MS)
+    call('GET', '/api/projects', null, READ_TIMEOUT_MS),
+    call('GET', '/api/launches', null, READ_TIMEOUT_MS)
   ]);
+  if (l.status === 200 && Array.isArray(l.data)) launches = l.data;
   const bar = document.getElementById('bar-stale');
   if (s.status === 200 && Array.isArray(s.data)) {
     sessions = s.data;
@@ -162,7 +222,7 @@ async function refresh() {
     bar.textContent = T.stale;
     bar.classList.remove('hidden');
   }
-  if (p.status === 200 && Array.isArray(p.data)) projects = p.data;
+  if (p.status === 200 && Array.isArray(p.data)) { projects = p.data; fillProjectSelect(); }
   render();
 }
 
@@ -231,7 +291,7 @@ function renderSessions() {
     return;
   }
   const head = el('tr', null, [T.colProject, T.colMdb, T.colModule, T.colUser, T.colWindow, T.colPid,
-    T.colNexus, T.colMode, T.colPort, T.colPanel].map(h => el('th', { text: h })));
+    T.colNexus, T.colMode, T.colPort, T.colPanel, T.colLaunched].map(h => el('th', { text: h })));
   const body = el('tbody');
   for (const s of sessions) {
     const busy = pending.has(s.id);
@@ -255,9 +315,13 @@ function renderSessions() {
       el('td', { text: text(s.user) }), el('td', { text: s.graphical ? T.yes : T.no }),
       el('td', { className: 'mono', text: text(s.pid) }),
       el('td', null, [nexus]), el('td', null, [mode]),
-      el('td', { className: 'mono', text: text(s.port) }), el('td', null, [perms])
+      el('td', { className: 'mono', text: text(s.port) }), el('td', null, [perms]),
+      el('td', null, s.launched ? [
+        el('span', { text: T.launchedByManager + ' ' }),
+        el('button', { type: 'button', disabled: busy, text: busy ? T.closing : T.closeSession, onclick: () => closeSession(s) })
+      ] : [el('span', { text: T.launchedByPerson })])
     ]));
-    const err = errorRow(s.id, 10);
+    const err = errorRow(s.id, 11);
     if (err) body.appendChild(err);
   }
   host.appendChild(el('table', null, [el('thead', null, [head]), body]));
@@ -270,7 +334,7 @@ function renderProjects() {
     host.appendChild(el('div', { className: 'empty', text: T.noProjects }));
     return;
   }
-  const head = el('tr', null, [T.colName, T.colProject, T.colMdb, T.colModule, T.colAuto].map(h => el('th', { text: h })));
+  const head = el('tr', null, [T.colName, T.colProject, T.colMdb, T.colModule, T.colUser, T.colAuto, T.colLogin].map(h => el('th', { text: h })));
   const body = el('tbody');
   for (const p of projects) {
     const key = 'p:' + p.name;
@@ -280,19 +344,171 @@ function renderProjects() {
       className: 'sw ' + (p.autoEnable ? 'on' : 'off'), disabled: busy,
       text: busy ? T.working : (p.autoEnable ? T.on : T.off), onclick: () => toggleAuto(p)
     });
+    const login = p.login === 'windows' ? [el('span', { text: T.loginWindows })] : [
+      el('span', { text: (p.login === 'stored' ? T.loginStored : T.loginMissing) + ' ' }),
+      el('button', { type: 'button', disabled: busy, text: T.credentials, onclick: () => openCredentials(p) })
+    ];
     body.appendChild(el('tr', null, [
       el('td', { text: text(p.name) }), el('td', { text: text(p.project) }), el('td', { text: text(p.mdb) }),
-      el('td', { text: text(p.module) }), el('td', null, [auto])
+      el('td', { text: text(p.module) }), el('td', { text: text(p.user) }), el('td', null, [auto]),
+      el('td', null, login)
     ]));
-    const err = errorRow(key, 5);
+    const err = errorRow(key, 7);
     if (err) body.appendChild(err);
   }
   host.appendChild(el('table', null, [el('thead', null, [head]), body]));
 }
 
+function closeSession(s) {
+  if (!window.confirm(T.confirmClose)) return;
+  command(s.id, sessionUrl(s.id, 'stop'), {});
+}
+
+const STATE_TEXT = { starting: T.stateStarting, ready: T.stateReady, failed: T.stateFailed, stopped: T.stateStopped };
+
+function renderLaunches() {
+  const host = document.getElementById('launches');
+  host.replaceChildren();
+  if (launches.length === 0) return;
+  host.appendChild(el('h2', { text: T.launchesTitle }));
+  const head = el('tr', null, [T.colProject, T.colMdb, T.colModule, T.colWindow, T.colState, T.colTime, T.colMessage]
+    .map(h => el('th', { text: h })));
+  const body = el('tbody');
+  for (const l of launches) {
+    const key = 'l:' + l.launchId;
+    const detail = [el('span', { text: text(l.message) })];
+    if (l.state === 'starting') {
+      detail.push(el('button', { type: 'button', disabled: pending.has(key), text: T.cancel,
+        onclick: () => command(key, '/api/launches/' + encodeURIComponent(l.launchId) + '/cancel', {}) }));
+    }
+    if (l.logTail) {
+      const shown = openLogs.has(l.launchId);
+      detail.push(el('button', { type: 'button', text: shown ? T.hideLog : T.showLog, onclick: () => {
+        if (shown) openLogs.delete(l.launchId); else openLogs.add(l.launchId);
+        render();
+      } }));
+      if (shown) detail.push(el('pre', { className: 'log', text: l.logTail }));
+    }
+    body.appendChild(el('tr', null, [
+      el('td', { text: text(l.name) }), el('td', { text: text(l.mdb) }), el('td', { text: text(l.module) }),
+      el('td', { text: l.graphical ? T.yes : T.no }),
+      el('td', { className: 'state-' + l.state, text: STATE_TEXT[l.state] || text(l.state) }),
+      el('td', { className: 'mono', text: String(l.elapsedSeconds || 0) + ' ' + T.seconds }),
+      el('td', null, detail)
+    ]));
+    const err = errorRow(key, 7);
+    if (err) body.appendChild(err);
+  }
+  host.appendChild(el('table', null, [el('thead', null, [head]), body]));
+}
+
+// The launch form is static (not redrawn every 2 s): only the project list is refilled when it changes.
+let projectNames = null;
+function fillProjectSelect() {
+  const names = projects.map(p => p.name).join('\n');
+  if (names === projectNames) return;
+  projectNames = names;
+  const select = document.getElementById('f-project');
+  const chosen = select.value;
+  select.replaceChildren();
+  for (const p of projects) select.appendChild(el('option', { value: p.name, text: p.name + ' (' + text(p.project) + ' ' + text(p.mdb) + ')' }));
+  if (projects.some(p => p.name === chosen)) select.value = chosen;
+  document.getElementById('f-start').disabled = projects.length === 0;
+  document.getElementById('launch-error').classList.toggle('hidden', projects.length !== 0);
+  if (projects.length === 0) document.getElementById('launch-error').textContent = T.noProjectsToLaunch;
+}
+
+function setupLaunchForm() {
+  const module = document.getElementById('f-module');
+  module.appendChild(el('option', { value: '', text: T.moduleDefault }));
+  for (const m of ['DESIGN', 'PARAGON', 'DRAFT', 'SPECON', 'ISODRAFT']) module.appendChild(el('option', { value: m, text: m }));
+  const graphical = document.getElementById('f-graphical');
+  graphical.appendChild(el('option', { value: 'true', text: T.withWindow }));
+  graphical.appendChild(el('option', { value: 'false', text: T.background }));
+  document.getElementById('l-project').textContent = T.fProject;
+  document.getElementById('l-mdb').textContent = T.fMdb;
+  document.getElementById('l-module').textContent = T.fModule;
+  document.getElementById('l-mode').textContent = T.fMode;
+  const start = document.getElementById('f-start');
+  start.textContent = T.start;
+  document.getElementById('launch-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errorBar = document.getElementById('launch-error');
+    errorBar.classList.add('hidden');
+    start.disabled = true;
+    start.textContent = T.starting;
+    const r = await call('POST', '/api/launches', {
+      project: document.getElementById('f-project').value,
+      mdb: document.getElementById('f-mdb').value.trim() || null,
+      module: module.value || null,
+      graphical: graphical.value === 'true'
+    }, COMMAND_TIMEOUT_MS);
+    start.disabled = false;
+    start.textContent = T.start;
+    if (!(r.status === 200 && r.data && r.data.ok)) {
+      errorBar.textContent = T.error + ': ' + ((r.data && r.data.message) || T.requestFailed);
+      errorBar.classList.remove('hidden');
+    }
+    await refresh();
+  });
+}
+
+// Credentials: the password is sent once (POST), never read back, and the field is cleared right away.
+let credProject = null;
+function openCredentials(p) {
+  credProject = p;
+  document.getElementById('cred-hint').textContent =
+    T.credHintPrefix + ' ' + p.name + ' (' + text(p.project) + '), ' + T.credHintUser + ' ' + text(p.user) + '. ' + T.credHintTail;
+  document.getElementById('cred-error').classList.add('hidden');
+  document.getElementById('cred-password').value = '';
+  document.getElementById('cred-remove').disabled = p.login !== 'stored';
+  document.getElementById('cred-dialog').showModal();
+  document.getElementById('cred-password').focus();
+}
+
+function closeCredentials() {
+  document.getElementById('cred-password').value = '';
+  credProject = null;
+  document.getElementById('cred-dialog').close();
+}
+
+function credentialsUrl(p, remove) {
+  return '/api/projects/' + encodeURIComponent(p.name) + '/credentials' + (remove ? '/remove' : '');
+}
+
+function setupCredentials() {
+  document.getElementById('cred-title').textContent = T.credTitle;
+  document.getElementById('cred-label').textContent = T.credLabel;
+  document.getElementById('cred-save').textContent = T.save;
+  document.getElementById('cred-cancel').textContent = T.cancel;
+  document.getElementById('cred-remove').textContent = T.remove;
+  const field = document.getElementById('cred-password');
+  const fail = (r) => {
+    const bar = document.getElementById('cred-error');
+    bar.textContent = T.error + ': ' + ((r.data && r.data.message) || T.requestFailed);
+    bar.classList.remove('hidden');
+  };
+  document.getElementById('cred-cancel').addEventListener('click', closeCredentials);
+  document.getElementById('cred-dialog').addEventListener('close', () => { field.value = ''; });
+  document.getElementById('cred-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!credProject || !field.value) return;
+    const password = field.value;
+    field.value = '';
+    const r = await call('POST', credentialsUrl(credProject, false), { password: password }, READ_TIMEOUT_MS);
+    if (r.status === 200 && r.data && r.data.ok) { closeCredentials(); await refresh(); } else fail(r);
+  });
+  document.getElementById('cred-remove').addEventListener('click', async () => {
+    if (!credProject || !window.confirm(T.confirmRemove)) return;
+    const r = await call('POST', credentialsUrl(credProject, true), {}, READ_TIMEOUT_MS);
+    if (r.status === 200 && r.data && r.data.ok) { closeCredentials(); await refresh(); } else fail(r);
+  });
+}
+
 function render() {
   document.getElementById('h-meta').textContent = lastOk ? T.updated + ' ' + lastOk.toLocaleTimeString() : '';
   renderSessions();
+  renderLaunches();
   renderProjects();
 }
 
@@ -302,6 +518,10 @@ document.getElementById('s-title').textContent = T.sessionsTitle;
 document.getElementById('s-hint').textContent = T.sessionsHint;
 document.getElementById('p-title').textContent = T.projectsTitle;
 document.getElementById('p-hint').textContent = T.projectsHint;
+document.getElementById('n-title').textContent = T.newTitle;
+document.getElementById('n-hint').textContent = T.newHint;
+setupLaunchForm();
+setupCredentials();
 render();
 refresh();
 setInterval(refresh, POLL_MS);

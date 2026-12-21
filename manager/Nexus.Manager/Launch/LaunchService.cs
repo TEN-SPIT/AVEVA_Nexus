@@ -128,8 +128,15 @@ public sealed class LaunchService(
             Project = project, Module = module, Mdb = mdb, Graphical = request.Graphical, LaunchId = launchId,
             PipeName = names.Registry, AddinImportPath = addin, RunDirectory = runDirectory, Login = login,
         });
-        Directory.CreateDirectory(runDirectory);
-        File.WriteAllText(command.MacroPath, command.MacroText, Encoding.ASCII);
+        try
+        {
+            Directory.CreateDirectory(runDirectory);
+            File.WriteAllText(command.MacroPath, command.MacroText, Encoding.ASCII);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new LaunchException($"Cannot write the session macro in {runDirectory}: {e.Message}");
+        }
         log.LogInformation("Launching {Name} ({Mode}, module {Module}, mdb {Mdb}, launch {LaunchId}): {Command}",
             name, request.Graphical ? "graphical" : "tty", module, mdb, launchId, command.Redacted);
         var process = launcher.Start(command);
