@@ -1,21 +1,21 @@
 ---
 name: nexus-pml
-description: PML rules verified on AVEVA E3D 3.1 for writing or reviewing PML that Nexus will run (scripts, functions, sandbox files). Use when the user asks to write, fix or explain PML for E3D, or asks Claude to run PML or change the model through Nexus. The Nexus Manager has no PML or write tools yet (phase 3), so this is reference material; it says what to tell the user in the meantime.
+description: PML rules verified on AVEVA E3D 3.1 for writing or reviewing PML that Nexus will run (scripts, functions, sandbox files). Use when the user asks to write, fix or explain PML for E3D, or asks Claude to run PML or change the model through Nexus (run_pml, pml_eval, call_pml_function, save_pml).
 ---
 
-# PML through Nexus (reference for phase 3)
+# PML through Nexus
 
-**Status now:** the Nexus Manager (phase 1) exposes read-only tools only. There is no `run_pml`, `pml_eval`,
-`call_pml_function`, `save_pml` or `save_work`. Do not look for them and do not work around their absence
-(no HTTP calls to an add-in port, no macros for the user to paste "just this once" without saying so).
+The Nexus Manager has the write tools: `run_pml`, `pml_eval`, `call_pml_function`, `save_pml`, `delete_pml`,
+`list_pml` and `save_work`. They run in the person's **live** E3D session (they see the change as it happens),
+and only when the person has switched that session to **Edición** in the Manager window (`nexus ui`) and granted
+WRITE on the database in its **Permisos** panel. For the step-by-step editing workflow (confirm the session,
+read first, small steps, verify, ask before saving) use the `nexus-edit-safe` skill.
 
-What you can do today:
-- Read the model with the `nexus-query` tools to plan a change.
-- Write PML for the **user** to review and run themselves, following the rules below, and say clearly that
-  you have not run it.
+When the session is read-only, you can still write PML for the **user** to review and run themselves,
+following the rules below; say clearly that you have not run it. Do not work around a read-only session (no
+HTTP calls to an add-in port, no macros for the user to paste "just this once" without saying so).
 
-The rules below come from `mcp/guide.py`, `docs/guard-and-panel.md` and live findings on E3D 3.1. They apply
-when write tools come back in phase 3, and to any PML you hand to the user.
+The rules below come from `mcp/guide.py`, `docs/guard-and-panel.md` and live findings on E3D 3.1.
 
 ## Running scripts
 
@@ -47,7 +47,7 @@ when write tools come back in phase 3, and to any PML you hand to the user.
 ## Defining functions and objects
 
 - `define function/method/object/form` cannot be typed in a script. They go in a sandbox file named `mcp...`
-  (`save_pml(kind, name, content)` in phase 3), defining exactly one thing with that same name:
+  (`save_pml(kind, name, content)`), defining exactly one thing with that same name:
   `define function !!mcpname(...)`, `define object MCPNAME`, `setup form !!mcpname`.
 - A **new** sandbox file needs `PML REHASH` once. An edited file reloads by itself.
 - **Never `PML REHASH ALL`**: it rewrites the `pml.index` of every PMLLIB folder, shared server folders included.
@@ -67,10 +67,10 @@ when write tools come back in phase 3, and to any PML you hand to the user.
 
 When Nexus refuses, show the user its message unchanged. Never rephrase a script to slip past a rule.
 
-## Write safety (phase 3)
+## Write safety
 
-- Sessions are read-only by default. Only the person, in the Nexus panel of a graphical E3D, switches to writable
-  and grants Write per database. Headless sessions cannot be granted Write.
+- Sessions are read-only by default. Only the person switches a session to Edición (Manager window) and grants
+  Write per database (Permisos panel of that graphical E3D). Headless sessions cannot be granted Write.
 - Flow: plan (elements and database) -> run in small steps -> verify with `element_tree` / `get_attributes`
   -> show the user -> only after a yes, `save_work(db)`, naming the database and why.
 - `save_work` saves one whole database (including the person's own unsaved edits there) and releases **all**
