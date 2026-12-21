@@ -158,6 +158,7 @@
     <Compile Include="Services\QueryService.cs" />
     <Compile Include="Validation\PmlInputValidator.cs" />
     <Compile Include="Validation\RequestGuards.cs" />
+    <Compile Include="Http\PortSelection.cs" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="E3DInstallationDir\DesignAddins.xml" />
