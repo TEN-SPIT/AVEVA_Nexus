@@ -45,7 +45,7 @@ the old Python server by hand (`claude mcp add nexus ...`), remove it with `clau
 
 | Skill | Use it for |
 |---|---|
-| `nexus-sessions` | Choosing the E3D session: `list_sessions`, `use_session`, checking module and MDB with `session_info` (E3D can stay in Monitor, where everything reads empty), what to do when a session is missing. |
+| `nexus-sessions` | Choosing the E3D session: `list_sessions`, `use_session`, checking module and MDB with `session_info` (E3D can stay in Monitor, where everything reads empty), what to do when a session is missing: `e3d_projects` / `start_session` (read-only) / `stop_session`. |
 | `nexus-query` | Reading the model without blocking E3D: count first, narrow scope, paging, compact output, `batch`, `element_tree` vs `list_children`, `attribute_list`, dbrefs vs names; recipes (pipes by bore in a zone, compare an element with its copy, check a catalogue code is unused). |
 | `nexus-pml` | PML rules verified on E3D 3.1 and the Nexus guard rules. Reference only: the Manager has no PML or write tools until phase 3. |
 
@@ -56,4 +56,3 @@ Claude loads a skill when the task matches its description; you can also run it 
 - `nexus-edit-safe` - plan, apply, verify and save a model change (with the phase 3 write tools).
 - `nexus-audit` - read-only data-quality audits of a site or zone.
 - `nexus-catalog` - catalogue and spec work (Paragon).
-- Session start/stop from the Manager (`start_session` / `stop_session`, phase 2).
