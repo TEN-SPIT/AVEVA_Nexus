@@ -131,7 +131,7 @@ for 15 s is left out of the list until its next heartbeat (a busy E3D comes back
 ## MCP tools and resources
 
 Every tool that talks to an add-in takes an optional `session`. Names, arguments, routes and output shapes are
-those of the Python server (`mcp/server.py`, `mcp/ops.py`, `mcp/pml_dev.py`).
+those of the Python server (`mcp/server.py`, `mcp/ops.py`, `mcp/pml_dev.py`, `mcp/audit_tools.py`).
 
 Read tools:
 
@@ -165,6 +165,21 @@ is reported, never retried.
 | `save_pml` | `kind, name, content` | `POST /api/Sandbox/Save` |
 | `delete_pml` | `kind, name` | `POST /api/Sandbox/Delete` |
 | `list_pml` | — | `GET /api/Sandbox/List` (read-only) |
+
+Model audit (port of `mcp/model_audit.py`): read-only rule checks over Query, Children and Batch. The rule pack is
+`mcp/rules/*.json`, embedded in `nexus.exe`; `NEXUS_AUDIT_RULES` adds a project file or folder of them (a later id
+overrides a built-in one). A result is kept 5 minutes per session, scope, rules and `max_elements`.
+
+| tool | arguments | add-in route |
+|---|---|---|
+| `audit_rules` | — | none (the rule files) |
+| `audit_model` | `scope, rules, max_findings=200, offset=0, max_elements=20000, refresh=false` | first pages in `POST /api/Batch`, then `POST /api/Element/Query`; `GET /api/Element/Children` for `children` rules |
+| `audit_export` | `scope, path, rules, max_elements=20000, refresh=false` | as `audit_model`; writes every finding to a UTF-8 CSV |
+
+`audit_export` writes where the Python server does: `path` may be a `.csv` file (replaced if it exists) or a
+folder; `~` and environment variables are expanded; without `path` it is
+`%LOCALAPPDATA%\NexusMCP\audits\model-audit-<yyyyMMdd-HHmmss>.csv`. Any other extension is refused. It never
+changes the model.
 
 Sessions: `list_projects`, `start_session(project, mdb)`, `stop_session(session)` (see the Nexus program above).
 
