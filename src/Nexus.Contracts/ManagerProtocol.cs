@@ -15,6 +15,8 @@ namespace Nexus.Contracts
         public const int ReconnectSeconds = 10;
         // The Manager drops a session that sent nothing for this long.
         public const int SessionTimeoutSeconds = 15;
+        // Protocol v2: a command answers within this time, else ok:false "timeout".
+        public const int CommandTimeoutSeconds = 30;
     }
 
     // Values of ManagerMessage.Type.
@@ -26,5 +28,21 @@ namespace Nexus.Contracts
         public const string Bye = "bye";
         public const string Ack = "ack";
         public const string Error = "error";
+        // Protocol v2.
+        public const string Command = "command";
+        public const string Result = "result";
+    }
+
+    // Values of CommandMessage.Command (protocol v2).
+    public static class ManagerCommands
+    {
+        // Start the HTTP listener (HostConfig.Start: free port, read-only).
+        public const string Enable = "enable";
+        // Stop it (HostConfig.Stop: permissions and panel cookies cleared).
+        public const string Disable = "disable";
+        // HostConfig.SetWritable(CommandMessage.Writable); HostConfigGuard rules apply.
+        public const string SetWritable = "setWritable";
+        // One-time link (60 s) to the add-in's permissions panel, in ResultMessage.Url.
+        public const string PanelLink = "panelLink";
     }
 }

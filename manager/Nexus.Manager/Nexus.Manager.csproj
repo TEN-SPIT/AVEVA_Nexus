@@ -12,8 +12,14 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Ui\manager.html" LogicalName="Nexus.Manager.Ui.manager.html" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
     <PackageReference Include="ModelContextProtocol" Version="2.5.0" />
+    <!-- Win32_Process.Create (WMI) to start E3D detached from the caller; used on Windows only. -->
+    <PackageReference Include="System.Management" Version="10.0.16" />
   </ItemGroup>
 
 </Project>

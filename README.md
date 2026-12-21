@@ -53,17 +53,24 @@ verified in a live E3D: see the Status section there.
 # Nexus Manager registration
 
 Every add-in registers its session with the Nexus Manager (one local process per Windows user) over the named pipe
-`nexus-manager` (`NEXUS_MANAGER_PIPE` overrides it): `register` when the HTTP listener starts, a `heartbeat` every
-5 s, `update` when the module, MDB or read-only mode change, `bye` on `Stop`. With no Manager running nothing changes:
-the add-in serves HTTP as before and retries the pipe every 10 s in the background. Protocol:
-[docs/manager/protocol.md](docs/manager/protocol.md); shared message classes: `src/Nexus.Contracts`.
+`nexus-manager` (`NEXUS_MANAGER_PIPE` overrides it): `register` as soon as E3D loads the add-in (presence, protocol
+v2), a `heartbeat` every 5 s, `update` when the module, MDB, read-only mode or the HTTP listener change, `bye` when the
+add-in unloads. With no Manager running nothing changes: the add-in serves HTTP as before and retries the pipe every
+10 s in the background. Protocol: [docs/manager/protocol.md](docs/manager/protocol.md); shared message classes:
+`src/Nexus.Contracts`.
 
+- Presence: the Manager window lists every E3D with the add-in loaded, with Nexus **off** (`enabled: false`) until
+  the person turns it on there (`enable` / `disable` / `setWritable` / `panelLink` commands), or from the PML panel or
+  a macro as before. Commands run on E3D's interface thread in graphical sessions and follow the same rules as the
+  panel (`HostConfigGuard`: never writable while a violation is unacknowledged or during a run).
 - Port: `SetPrefix(...)` and `NEXUS_PORT` work as before. With neither, `Start` binds a free loopback port
   (`http://localhost:<port>/`, `Prefix()` reports it) instead of 5000.
-- Autostart on load: when `NEXUS_PORT` is set (as before) or when the Manager pipe exists; `NEXUS_AUTOSTART=0` turns
-  both off.
-- The register message carries `NEXUS_LAUNCH_ID` and `NEXUS_TOKEN` of the E3D process, so the Manager can match a
-  launch and call the add-in. Nothing on the pipe can make a session writable.
+- Autostart on load: the HTTP listener starts only when `NEXUS_PORT` is set (as before). `NEXUS_AUTOSTART=0` turns off
+  both presence and that autostart (then `Start` from PML registers with the Manager and `Stop` says `bye`, as in
+  phase 1).
+- The register message carries `NEXUS_LAUNCH_ID` and, while Nexus is on, `NEXUS_TOKEN` of the E3D process, so the
+  Manager can match a launch and call the add-in. Only the Manager window (a click of the person) sends `enable`,
+  `disable` or `setWritable`; they are not MCP tools.
 
 # Architecture
 
