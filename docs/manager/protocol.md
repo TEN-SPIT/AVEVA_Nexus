@@ -72,3 +72,54 @@ The add-in does not depend on any answer: it never blocks E3D waiting for the Ma
   load when the Manager pipe exists at that moment (`NEXUS_AUTOSTART=0` turns both off). With no Manager and no
   `NEXUS_PORT`, nothing changes: Nexus is started from the PML panel or macro as before.
 - Read-only stays the default. Nothing in this protocol can make a session writable.
+
+## Version 2: presence, remote enable/disable and live mode (Manager window)
+
+Goal: the Manager window lists every E3D that has the add-in loaded, and the person turns Nexus on or off and
+switches read-only / edit for each one, live, without restarting E3D.
+
+### Presence before the HTTP listener
+
+- The add-in connects to the Manager **when it loads in E3D** (add-in `Start`), not only when the HTTP listener
+  starts, whenever the Manager pipe exists or appears later (same 10 s retry). `NEXUS_AUTOSTART=0` still turns
+  all of this off.
+- `register` gains `enabled` (bool): true while the HTTP listener runs. While false, `port`, `baseUrl` and
+  `token` are null. The Manager accepts a register with no port when `enabled` is false.
+- `update` gains `enabled`, `port`, `baseUrl`, `token` so a later start/stop of the listener is reported
+  (fields present only when they changed, as before: null means "unchanged" except where `enabled` is false).
+- Loading the add-in with the Manager present no longer starts the HTTP listener by itself: Nexus stays **off**
+  until the person turns it on from the Manager window (or the PML panel / macro as before). `NEXUS_PORT` set
+  keeps the old behaviour (listener on at load). Per-project "turn on automatically" is a Manager setting
+  (`autoEnable`, default false) that sends `enable` right after the register.
+
+### Commands, Manager to add-in
+
+```
+{"type":"command","id":"<guid>","command":"enable"}
+{"type":"command","id":"<guid>","command":"disable"}
+{"type":"command","id":"<guid>","command":"setWritable","writable":true}
+{"type":"command","id":"<guid>","command":"panelLink"}
+```
+
+Answer, add-in to Manager: `{"type":"result","id":"<guid>","ok":true,"message":null,"url":null}` (then an
+`update` with the new state when it changed).
+
+- `enable`: starts the HTTP listener on a free port (same as `HostConfig.Start()`), read-only.
+- `disable`: stops it (same as `HostConfig.Stop()`: permissions and panel cookies are cleared).
+- `setWritable`: `HostConfig.SetWritable(...)`. Becoming writable keeps every existing rule
+  (`HostConfigGuard.EnsureCanBecomeWritable`: refused while a violation is unacknowledged, refused during a
+  run); a refusal is `ok:false` with the reason. Per-database permissions still come from the add-in's guard.
+- `panelLink`: returns in `url` a one-time link to the add-in's own permissions panel
+  (`/panel?nonce=...`, valid 60 s), so the Manager window can open it for that session.
+- Commands that touch E3D run on E3D's interface thread: the add-in captures the UI synchronization context
+  when it loads (graphical sessions) and posts the command there; in a headless session it runs on the pipe
+  thread. A command never blocks the pipe reader for more than 30 s; past that it answers `ok:false`.
+- Only the Manager window sends `setWritable` / `enable` / `disable`, on a click by the person. They are not MCP
+  tools: Claude can read which sessions are on, but cannot turn a session on or make it writable.
+
+### Manager window
+
+`nexus serve` also serves a local web page on `http://localhost:<NEXUS_MANAGER_UI_PORT, default 5090>/`.
+`nexus ui` (starting `serve` in the background if no Manager is running) opens it in the default browser with a
+one-time nonce (60 s) traded for an HttpOnly, SameSite=Strict cookie, as the add-in panel does. Without the
+cookie every route answers 401. State-changing routes are POST and also require the header `X-Nexus-UI: 1`.
