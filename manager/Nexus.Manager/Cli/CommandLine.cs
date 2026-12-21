@@ -14,7 +14,8 @@ public static class CommandLine
         Usage: nexus <command>
 
           mcp                         MCP server on stdio for Claude Code (also runs the session registry)
-          serve                       session registry only, no MCP (to keep it running in the background)
+          serve                       session registry and Manager window, no MCP (keep it running in the background)
+          ui                          open the Manager window in the browser (starts `serve` if no Manager runs)
           sessions                    list the E3D sessions registered with the running Manager
           project list                list the configured projects
           project add <name> [options]
@@ -24,7 +25,7 @@ public static class CommandLine
           project remove <name>       remove a project
 
         Environment: NEXUS_MANAGER_PIPE (pipe name, default nexus-manager), NEXUS_CONFIG (config file),
-        NEXUS_LOG_LEVEL (stderr log level, default Information).
+        NEXUS_MANAGER_UI_PORT (Manager window port, default 5090), NEXUS_LOG_LEVEL (stderr log level, default Information).
         """;
 
     public static async Task<int> RunAsync(string[] args)
@@ -37,6 +38,8 @@ public static class CommandLine
                 return 0;
             case "serve":
                 return await ServeAsync(names);
+            case "ui":
+                return await UiCommand.RunAsync(new ControlClient(names), Console.Out, Console.Error);
             case "sessions":
                 return await SessionsCommand.RunAsync(new ControlClient(names), Console.Out, Console.Error);
             case "project":
@@ -72,7 +75,8 @@ public static class CommandLine
             await host.StopAsync();
             return 1;
         }
-        Console.Error.WriteLine($"Nexus Manager listening on pipe '{names.Registry}'. Ctrl+C to stop.");
+        Console.Error.WriteLine($"Nexus Manager listening on pipe '{names.Registry}'. Manager window: " +
+            $"http://localhost:{host.Services.GetRequiredService<Ui.ManagerWindow>().Port}/ (open it with `nexus ui`). Ctrl+C to stop.");
         await host.WaitForShutdownAsync();
         return 0;
     }

@@ -8,6 +8,7 @@ using Nexus.Manager.Control;
 using Nexus.Manager.Pipes;
 using Nexus.Manager.Registry;
 using Nexus.Manager.Sessions;
+using Nexus.Manager.Ui;
 
 namespace Nexus.Manager;
 
@@ -33,9 +34,12 @@ public static class ManagerServices
         builder.Services.AddSingleton<SessionCommands>();
         builder.Services.AddSingleton(_ => ConfigStore.FromEnvironment());
         builder.Services.AddSingleton<AutoEnabler>();
+        builder.Services.AddSingleton(_ => ManagerWindowOptions.FromEnvironment());
+        builder.Services.AddSingleton<ManagerWindow>();
         builder.Services.AddSingleton<ManagerHost>();
         builder.Services.AddSingleton<ISessionSource>(sp => sp.GetRequiredService<ManagerHost>());
         builder.Services.AddHostedService(sp => sp.GetRequiredService<ManagerHost>());
+        builder.Services.AddHostedService<ManagerWindowService>();
         builder.Services.AddSingleton<SessionSelector>();
         builder.Services.AddSingleton<NexusClient>();
         builder.Services.AddSingleton<NexusOperations>();

@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nexus Manager</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg: #f4f5f7; --surface: #ffffff; --text: #1d2330; --muted: #5d6677; --line: #d9dde5;
+  --accent: #2f5fb3; --accent-text: #ffffff;
+  --on: #1e7a3c; --on-bg: #dcf1e2;
+  --off: #5d6677; --off-bg: #eceef2;
+  --edit: #8a6100; --edit-bg: #fdf0cf;
+  --danger: #b3261e; --danger-bg: #fbe4e2; --warn-bg: #fdf0cf; --warn: #6b4a00;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171d; --surface: #1d222b; --text: #e6e9ef; --muted: #98a1b3; --line: #343b48;
+    --accent: #6c9bf0; --accent-text: #0d1220;
+    --on: #6fd58f; --on-bg: #17381f;
+    --off: #98a1b3; --off-bg: #2a303b;
+    --edit: #f2c14e; --edit-bg: #4a3a10;
+    --danger: #ff8a80; --danger-bg: #4a1f1c; --warn-bg: #4a3a10; --warn: #f2c14e;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, "Segoe UI", sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 16px; margin: 0; }
+.meta { color: var(--muted); flex: 1; min-width: 0; }
+button { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.bar { padding: 8px 16px; font-weight: 600; }
+.bar.stale { background: var(--warn-bg); color: var(--warn); }
+.hidden { display: none !important; }
+main { padding: 12px 16px 32px; }
+h2 { font-size: 15px; margin: 14px 0 8px; }
+p.hint { color: var(--muted); margin: 0 0 8px; }
+table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); }
+th, td { text-align: left; padding: 6px 10px; border-top: 1px solid var(--line); vertical-align: middle; overflow-wrap: anywhere; }
+th { color: var(--muted); font-weight: 600; border-top: 0; }
+tr.err td { border-top: 0; background: var(--danger-bg); color: var(--danger); padding-top: 4px; padding-bottom: 4px; }
+tr.err button { margin-left: 8px; padding: 0 6px; }
+.empty { color: var(--muted); padding: 12px 0; }
+.mono { font-family: Consolas, "Courier New", monospace; font-size: 12px; }
+.sw { min-width: 96px; font-weight: 700; font-size: 12px; }
+.sw.on { background: var(--on-bg); color: var(--on); border-color: var(--on); }
+.sw.off { background: var(--off-bg); color: var(--off); border-color: var(--line); }
+.sw.edit { background: var(--edit-bg); color: var(--edit); border-color: var(--edit); }
+.sw.ro { background: var(--off-bg); color: var(--text); border-color: var(--line); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="h-title"></h1>
+  <div class="meta" id="h-meta"></div>
+</header>
+<div id="bar-stale" class="bar stale hidden"></div>
+<main>
+  <h2 id="s-title"></h2>
+  <p class="hint" id="s-hint"></p>
+  <div id="sessions"></div>
+  <h2 id="p-title"></h2>
+  <p class="hint" id="p-hint"></p>
+  <div id="projects"></div>
+</main>
+<script>
+(function () {
+'use strict';
+// All UI text lives here (Spanish); translate by replacing this table.
+const T = {
+  title: 'Nexus Manager',
+  updated: 'Actualizado a las',
+  stale: 'Sin conexión con el Manager: los datos pueden estar desactualizados.',
+  expired: 'La sesión de esta ventana ha caducado. Vuelve a abrirla con nexus ui.',
+  sessionsTitle: 'Sesiones de E3D',
+  sessionsHint: 'Enciende Nexus en la sesión con la que quieres que trabaje Claude. En modo Lectura Claude solo consulta el modelo.',
+  colProject: 'Proyecto', colMdb: 'MDB', colModule: 'Módulo', colUser: 'Usuario', colWindow: 'Ventana', colPid: 'PID',
+  colNexus: 'Nexus', colMode: 'Modo', colPort: 'Puerto', colPanel: 'Permisos',
+  yes: 'sí', no: 'no',
+  on: 'Encendido', off: 'Apagado',
+  readOnly: 'Lectura', edit: 'Edición',
+  permissions: 'Permisos',
+  working: '...',
+  confirmEdit: 'Claude podrá modificar el modelo en esta sesión. ¿Pasar a Edición?',
+  modeOffHint: 'Enciende Nexus para cambiar el modo',
+  permissionsOffHint: 'Enciende Nexus para ver los permisos',
+  noSessions: 'No hay ninguna sesión de E3D con Nexus cargado. Abre E3D con el Manager en marcha.',
+  projectsTitle: 'Proyectos',
+  projectsHint: 'Encender automáticamente: Nexus se enciende solo (en Lectura) en cada E3D de ese proyecto al abrirse.',
+  colName: 'Nombre', colAuto: 'Encender automáticamente',
+  noProjects: 'No hay proyectos configurados. Añádelos con nexus project add.',
+  error: 'Error', close: 'Cerrar',
+  requestFailed: 'Petición fallida', timeout: 'Tiempo de espera agotado', badLink: 'El enlace al panel no es válido',
+  popupBlocked: 'El navegador ha bloqueado la pestaña nueva'
+};
+
+const POLL_MS = 2000;
+const READ_TIMEOUT_MS = 5000;
+const COMMAND_TIMEOUT_MS = 45000;
+
+const errors = new Map();   // session id or 'p:'+project name -> message, kept across refreshes
+const pending = new Set();  // keys of commands in flight
+let sessions = [];
+let projects = [];
+let lastOk = null;
+
+function el(tag, attrs, children) {
+  const node = document.createElement(tag);
+  if (attrs) for (const k of Object.keys(attrs)) {
+    if (k === 'text') node.textContent = attrs[k];
+    else if (k === 'className') node.className = attrs[k];
+    else if (k === 'disabled') node.disabled = !!attrs[k];
+    else if (k === 'onclick') node.addEventListener('click', attrs[k]);
+    else node.setAttribute(k, attrs[k]);
+  }
+  if (children) for (const c of children) if (c) node.appendChild(c);
+  return node;
+}
+
+async function call(method, url, body, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const init = { method: method, signal: ctrl.signal, credentials: 'same-origin', headers: {} };
+  if (method === 'POST') {
+    init.headers['X-Nexus-UI'] = '1';
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body || {});
+  }
+  try {
+    const res = await fetch(url, init);
+    let data = null;
+    try { data = await res.json(); } catch (e) { data = null; }
+    if (res.status === 401) { expired(); }
+    return { status: res.status, data: data };
+  } catch (e) {
+    return { status: 0, data: { ok: false, message: e && e.name === 'AbortError' ? T.timeout : T.requestFailed } };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function expired() {
+  const bar = document.getElementById('bar-stale');
+  bar.textContent = T.expired;
+  bar.classList.remove('hidden');
+}
+
+async function refresh() {
+  const [s, p] = await Promise.all([
+    call('GET', '/api/sessions', null, READ_TIMEOUT_MS),
+    call('GET', '/api/projects', null, READ_TIMEOUT_MS)
+  ]);
+  const bar = document.getElementById('bar-stale');
+  if (s.status === 200 && Array.isArray(s.data)) {
+    sessions = s.data;
+    lastOk = new Date();
+    bar.classList.add('hidden');
+  } else if (s.status !== 401) {
+    bar.textContent = T.stale;
+    bar.classList.remove('hidden');
+  }
+  if (p.status === 200 && Array.isArray(p.data)) projects = p.data;
+  render();
+}
+
+async function command(key, url, body) {
+  pending.add(key);
+  errors.delete(key);
+  render();
+  const r = await call('POST', url, body, COMMAND_TIMEOUT_MS);
+  pending.delete(key);
+  const ok = r.status === 200 && r.data && r.data.ok;
+  if (!ok) errors.set(key, (r.data && r.data.message) || T.requestFailed);
+  await refresh();
+  return ok ? r.data : null;
+}
+
+function sessionUrl(id, action) {
+  return '/api/sessions/' + encodeURIComponent(id) + '/' + action;
+}
+
+function toggleNexus(s) {
+  command(s.id, sessionUrl(s.id, s.enabled ? 'disable' : 'enable'), {});
+}
+
+function toggleMode(s) {
+  const writable = !s.writable;
+  if (writable && !window.confirm(T.confirmEdit)) return;
+  command(s.id, sessionUrl(s.id, 'writable'), { writable: writable });
+}
+
+async function openPermissions(s) {
+  // Open the tab now, inside the click, so the browser does not block it; navigate once the link arrives.
+  const tab = window.open('about:blank', '_blank');
+  if (!tab) { errors.set(s.id, T.popupBlocked); render(); return; }
+  tab.opener = null;
+  const data = await command(s.id, sessionUrl(s.id, 'panel-link'), {});
+  let url = null;
+  try { url = data && data.url ? new URL(data.url) : null; } catch (e) { url = null; }
+  const local = url && url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
+  if (!local) {
+    tab.close();
+    if (data) { errors.set(s.id, T.badLink); render(); }
+    return;
+  }
+  tab.location.href = url.href;
+}
+
+function toggleAuto(p) {
+  command('p:' + p.name, '/api/projects/' + encodeURIComponent(p.name) + '/auto-enable', { autoEnable: !p.autoEnable });
+}
+
+function errorRow(key, span) {
+  if (!errors.has(key)) return null;
+  const close = el('button', { type: 'button', text: 'x', title: T.close, onclick: () => { errors.delete(key); render(); } });
+  return el('tr', { className: 'err' }, [
+    el('td', { colspan: String(span) }, [el('span', { text: T.error + ': ' + errors.get(key) }), close])
+  ]);
+}
+
+function text(v) { return v === null || v === undefined || v === '' ? '-' : String(v); }
+
+function renderSessions() {
+  const host = document.getElementById('sessions');
+  host.replaceChildren();
+  if (sessions.length === 0) {
+    host.appendChild(el('div', { className: 'empty', text: T.noSessions }));
+    return;
+  }
+  const head = el('tr', null, [T.colProject, T.colMdb, T.colModule, T.colUser, T.colWindow, T.colPid,
+    T.colNexus, T.colMode, T.colPort, T.colPanel].map(h => el('th', { text: h })));
+  const body = el('tbody');
+  for (const s of sessions) {
+    const busy = pending.has(s.id);
+    const nexus = el('button', {
+      type: 'button', role: 'switch', 'aria-checked': String(!!s.enabled),
+      className: 'sw ' + (s.enabled ? 'on' : 'off'), disabled: busy,
+      text: busy ? T.working : (s.enabled ? T.on : T.off), onclick: () => toggleNexus(s)
+    });
+    const mode = el('button', {
+      type: 'button', role: 'switch', 'aria-checked': String(!!s.writable),
+      className: 'sw ' + (s.writable ? 'edit' : 'ro'), disabled: busy || !s.enabled,
+      title: s.enabled ? '' : T.modeOffHint,
+      text: s.writable ? T.edit : T.readOnly, onclick: () => toggleMode(s)
+    });
+    const perms = el('button', {
+      type: 'button', disabled: busy || !s.enabled, title: s.enabled ? '' : T.permissionsOffHint,
+      text: T.permissions, onclick: () => openPermissions(s)
+    });
+    body.appendChild(el('tr', { 'data-id': s.id }, [
+      el('td', { text: text(s.project) }), el('td', { text: text(s.mdb) }), el('td', { text: text(s.module) }),
+      el('td', { text: text(s.user) }), el('td', { text: s.graphical ? T.yes : T.no }),
+      el('td', { className: 'mono', text: text(s.pid) }),
+      el('td', null, [nexus]), el('td', null, [mode]),
+      el('td', { className: 'mono', text: text(s.port) }), el('td', null, [perms])
+    ]));
+    const err = errorRow(s.id, 10);
+    if (err) body.appendChild(err);
+  }
+  host.appendChild(el('table', null, [el('thead', null, [head]), body]));
+}
+
+function renderProjects() {
+  const host = document.getElementById('projects');
+  host.replaceChildren();
+  if (projects.length === 0) {
+    host.appendChild(el('div', { className: 'empty', text: T.noProjects }));
+    return;
+  }
+  const head = el('tr', null, [T.colName, T.colProject, T.colMdb, T.colModule, T.colAuto].map(h => el('th', { text: h })));
+  const body = el('tbody');
+  for (const p of projects) {
+    const key = 'p:' + p.name;
+    const busy = pending.has(key);
+    const auto = el('button', {
+      type: 'button', role: 'switch', 'aria-checked': String(!!p.autoEnable),
+      className: 'sw ' + (p.autoEnable ? 'on' : 'off'), disabled: busy,
+      text: busy ? T.working : (p.autoEnable ? T.on : T.off), onclick: () => toggleAuto(p)
+    });
+    body.appendChild(el('tr', null, [
+      el('td', { text: text(p.name) }), el('td', { text: text(p.project) }), el('td', { text: text(p.mdb) }),
+      el('td', { text: text(p.module) }), el('td', null, [auto])
+    ]));
+    const err = errorRow(key, 5);
+    if (err) body.appendChild(err);
+  }
+  host.appendChild(el('table', null, [el('thead', null, [head]), body]));
+}
+
+function render() {
+  document.getElementById('h-meta').textContent = lastOk ? T.updated + ' ' + lastOk.toLocaleTimeString() : '';
+  renderSessions();
+  renderProjects();
+}
+
+document.title = T.title;
+document.getElementById('h-title').textContent = T.title;
+document.getElementById('s-title').textContent = T.sessionsTitle;
+document.getElementById('s-hint').textContent = T.sessionsHint;
+document.getElementById('p-title').textContent = T.projectsTitle;
+document.getElementById('p-hint').textContent = T.projectsHint;
+render();
+refresh();
+setInterval(refresh, POLL_MS);
+})();
+</script>
+</body>
+</html>
