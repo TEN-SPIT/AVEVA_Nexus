@@ -19,6 +19,14 @@ Claude Code --MCP stdio--> Nexus Manager --HTTP--> add-in (one per E3D, own port
 - One pipe connection per add-in, kept open for the life of the session. Messages are UTF-8 JSON, one object
   per line (`\n`), camelCase property names. Unknown properties are ignored on both sides.
 - The pipe is created for the current user only. The Manager accepts several clients at once.
+- Neither side may stop reading to write, and no write may be made while holding a lock another reader or the E3D
+  interface thread needs. On Windows a pipe write completes only when the other side reads (always so with no
+  buffer), so two peers writing to each other while neither reads deadlock: this froze E3D after a few
+  enable/disable from the Manager window and hung the net48 test run. Both sides therefore queue their lines (in
+  order) for one writer per connection and keep reading meanwhile; the Manager creates its server pipes
+  (registration and `-ctl`) with 64 KiB in/out buffers. A peer that does not read only delays the other side's
+  lines: the add-in drops heartbeats past 256 waiting lines and reconnects (a new `register`) past 1024; a failed
+  write ends the connection on either side.
 
 ## Messages, add-in to Manager
 
@@ -113,7 +121,8 @@ Answer, add-in to Manager: `{"type":"result","id":"<guid>","ok":true,"message":n
   (`/panel?nonce=...`, valid 60 s), so the Manager window can open it for that session.
 - Commands that touch E3D run on E3D's interface thread: the add-in captures the UI synchronization context
   when it loads (graphical sessions) and posts the command there; in a headless session it runs on the pipe
-  thread. A command never blocks the pipe reader for more than 30 s; past that it answers `ok:false`.
+  thread. A command runs on the connection's command worker, never on the pipe reader, which keeps reading while it
+  runs; after 30 s it answers `ok:false`.
 - Only the Manager window sends `setWritable` / `enable` / `disable`, on a click by the person. They are not MCP
   tools: Claude can read which sessions are on, but cannot turn a session on or make it writable.
 
@@ -136,8 +145,9 @@ Decisions the add-in took where the contract above leaves room (no change to the
 - `RegisterMessage.Port` is `int?` (null while `enabled` is false); `token` is also null while Nexus is off.
 - Every `update` the add-in sends carries the whole current state: `module`, `mdb`, `writable` (always present),
   `enabled`, and `port`/`baseUrl`/`token` (null when `enabled` is false). A null `module`/`mdb` means "not read".
-- Commands are run one at a time, in arrival order, on the pipe reader. The `result` always comes before the `update`
-  it causes: while a command runs the add-in sends no other `update`.
+- Commands are run one at a time, in arrival order, on a command worker of the pipe connection (the reader only
+  queues them, so it goes on reading). The `result` always comes before the `update` it causes: while a command is
+  queued or runs the add-in sends no other `update`. Commands still queued when the connection ends are not run.
 - `enable` on a running listener and `disable` on a stopped one answer `ok: true` with no `update`. `enable` first
   sets read-only, then starts; `enable` and `disable` are refused (`ok: false`) during a Nexus run, like
   `HostConfig.Start/Stop` from a script.
