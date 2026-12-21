@@ -199,13 +199,16 @@ public sealed class LaunchService(
                         launch.Process.Adopt(s.Pid);
                 launch.Process.Refresh();
 
-                if (mine.FirstOrDefault(s => s.Module is not null && !ModuleMatches(s.Module, launch.Module)) is { } wrong)
+                // Nexus on in another module: the session macro ran HostConfig.Start after its module line, so that line
+                // did not take (E3D left in MONITOR). Present but off in another module may be the add-in loaded by E3D
+                // itself before the macro switched module: keep waiting (the timeout reports it).
+                if (mine.FirstOrDefault(s => s.Enabled && s.Module is not null && !ModuleMatches(s.Module, launch.Module)) is { } wrong)
                 {
                     await FailAsync(launch, $"E3D registered in module {wrong.Module}, not {launch.Module}: the module was " +
                         "not entered (wrong module name for this project, or a licence or database problem). The launch was stopped.");
                     return;
                 }
-                if (mine.FirstOrDefault(s => s.Module is not null && s.Enabled) is { } ready)
+                if (mine.FirstOrDefault(s => s.Enabled && s.Module is not null) is { } ready)
                 {
                     Succeed(launch, ready);
                     return;

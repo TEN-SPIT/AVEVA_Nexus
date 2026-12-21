@@ -120,6 +120,16 @@ public sealed class LaunchServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Present_but_off_in_another_module_keeps_waiting_and_times_out_naming_it()
+    {
+        PlayE3d(id => LaunchFixture.Registered(id, "MONITOR", enabled: false));
+        var outcome = await service.StartAsync(new LaunchRequest("Car"), null, CancellationToken.None);
+        Assert.False(outcome.Ok);
+        Assert.Contains("registered in module MONITOR, Nexus off", outcome.Message);
+        Assert.Equal(1, launcher.Started.Single().Kills);
+    }
+
+    [Fact]
     public async Task Nothing_registering_before_the_timeout_fails_and_stops_the_launch()
     {
         var outcome = await service.StartAsync(new LaunchRequest("Car"), new Collect(progress), CancellationToken.None);
