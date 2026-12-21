@@ -24,7 +24,7 @@ namespace Nexus.Tests
         const int Wait = 5000;
 
         // The Manager's end of one connection: reads the add-in's JSON lines.
-        sealed class FakeManager : IDisposable
+        internal sealed class FakeManager : IDisposable
         {
             readonly NamedPipeServerStream _pipe;
             StreamReader _reader;
@@ -83,7 +83,7 @@ namespace Nexus.Tests
             }
         }
 
-        static string NewPipeName()
+        internal static string NewPipeName()
         {
             return "nexus-test-" + Guid.NewGuid().ToString("N").Substring(0, 12);
         }
@@ -115,7 +115,7 @@ namespace Nexus.Tests
             });
         }
 
-        static bool WaitUntil(Func<bool> condition, int timeoutMs = Wait)
+        internal static bool WaitUntil(Func<bool> condition, int timeoutMs = Wait)
         {
             DateTime end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
             while (DateTime.UtcNow < end)
@@ -126,7 +126,7 @@ namespace Nexus.Tests
             return condition();
         }
 
-        static Func<string, string> Env(params string[] pairs)
+        internal static Func<string, string> Env(params string[] pairs)
         {
             var map = new Dictionary<string, string>();
             for (int i = 0; i + 1 < pairs.Length; i += 2) map[pairs[i]] = pairs[i + 1];
@@ -147,7 +147,7 @@ namespace Nexus.Tests
                 Check.Equal(7, (int)m["pid"], "pid");
                 Check.Equal(true, (bool)m["graphical"], "graphical");
                 Check.True(m["launchId"] != null && m["launchId"].Type == JTokenType.Null, "launchId null, present");
-                foreach (string field in new[] { "port", "baseUrl", "token", "project", "mdb", "module", "user",
+                foreach (string field in new[] { "enabled", "port", "baseUrl", "token", "project", "mdb", "module", "user",
                                                  "e3dVersion", "writable", "addinVersion" })
                     Check.True(m[field] != null, "has " + field);
                 JObject hb = JObject.Parse(ManagerClient.Serialize(new HeartbeatMessage { SessionId = "s" }));
@@ -500,24 +500,26 @@ namespace Nexus.Tests
 
             // ---- autostart ---------------------------------------------------------------------------------------
 
-            Program.Run("AutoStartPolicy_starts_with_NEXUS_PORT_or_a_running_manager", () =>
+            Program.Run("AutoStartPolicy_presence_at_load_listener_only_with_NEXUS_PORT", () =>
             {
-                Func<string, bool> none = n => false;
-                var d = AutoStartPolicy.Decide(Env("NEXUS_PORT", "5001"), none);
-                Check.True(d.Start, "NEXUS_PORT starts");
+                var d = AutoStartPolicy.Decide(Env("NEXUS_PORT", "5001"));
+                Check.True(d.Start, "NEXUS_PORT starts the listener");
+                Check.True(d.Presence, "NEXUS_PORT: presence too");
                 Check.Equal("http://+:5001/", d.Prefix, "NEXUS_PORT prefix as before");
 
-                string asked = null;
-                d = AutoStartPolicy.Decide(Env("NEXUS_MANAGER_PIPE", "mgr"), n => { asked = n; return true; });
-                Check.True(d.Start, "manager pipe starts");
-                Check.Equal(null, d.Prefix, "free port");
-                Check.Equal("mgr", asked, "pipe name from NEXUS_MANAGER_PIPE");
+                d = AutoStartPolicy.Decide(Env("NEXUS_MANAGER_PIPE", "mgr"));
+                Check.True(!d.Start, "no NEXUS_PORT: the listener stays off");
+                Check.True(d.Presence, "presence");
+                Check.True(d.Reason.Contains("mgr"), "reason names the pipe");
 
-                Check.True(!AutoStartPolicy.Decide(Env(), none).Start, "nothing: no start");
-                Check.True(!AutoStartPolicy.Decide(Env(), n => { throw new IOException(); }).Start, "check failure: no start");
-                Check.True(!AutoStartPolicy.Decide(Env("NEXUS_AUTOSTART", "0", "NEXUS_PORT", "5001"), n => true).Start,
-                    "NEXUS_AUTOSTART=0 wins over NEXUS_PORT and the manager");
-                Check.True(AutoStartPolicy.Decide(Env("NEXUS_AUTOSTART", "1"), n => true).Start, "NEXUS_AUTOSTART=1");
+                d = AutoStartPolicy.Decide(Env());
+                Check.True(!d.Start && d.Presence, "nothing set: presence only");
+
+                d = AutoStartPolicy.Decide(Env("NEXUS_AUTOSTART", "0", "NEXUS_PORT", "5001"));
+                Check.True(!d.Start && !d.Presence, "NEXUS_AUTOSTART=0 turns off presence and NEXUS_PORT");
+                d = AutoStartPolicy.Decide(Env("NEXUS_AUTOSTART", " 0 "));
+                Check.True(!d.Start && !d.Presence, "NEXUS_AUTOSTART=0 trimmed");
+                Check.True(AutoStartPolicy.Decide(Env("NEXUS_AUTOSTART", "1")).Presence, "NEXUS_AUTOSTART=1");
             });
         }
     }

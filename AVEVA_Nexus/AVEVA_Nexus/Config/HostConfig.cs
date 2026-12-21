@@ -39,17 +39,22 @@ namespace AVEVA_Nexus.Config
             // hang in "direct" mode and worked in "ui-thread" mode). NEXUS_UI_DISPATCH=0 turns it off.
             // NEXUS_UI_DISPATCH: "0" off; unset/"auto"/"1" = on whenever this thread has a real message-loop
             // context (graphical session), direct otherwise; see AvevaGate.SelectUiContext.
-            AvevaGate.CaptureUiContext(AvevaGate.SelectUiContext(
-                Environment.GetEnvironmentVariable("NEXUS_UI_DISPATCH"),
-                System.Threading.SynchronizationContext.Current));
+            // A Nexus Manager command reaches here posted to the context captured at add-in load, so Current is
+            // that UI context too. A caller without a context never replaces a UI context already captured (at load)
+            // by "direct", unless NEXUS_UI_DISPATCH=0.
+            string dispatch = Environment.GetEnvironmentVariable("NEXUS_UI_DISPATCH");
+            System.Threading.SynchronizationContext ui = AvevaGate.SelectUiContext(dispatch,
+                System.Threading.SynchronizationContext.Current);
+            if (ui != null || (dispatch ?? "").Trim() == "0" || AvevaGate.Mode == "direct")
+                AvevaGate.CaptureUiContext(ui);
             // NEXUS_GATE_BUSY_MS / NEXUS_GATE_UI_MS / NEXUS_GATE_STUCK_MS override the gate timeouts.
             AvevaGate.Configure(Environment.GetEnvironmentVariable);
             Console.WriteLine("Nexus dispatch mode: " + AvevaGate.Mode);
             _host.Start();
 
-            // Register with the Nexus Manager, if one runs (background thread: never blocks or throws here; it
-            // retries every 10 s when there is no Manager). Prefix is now the address really bound.
-            ManagerClient.StartForHost(SimpleHttpServer.Prefix, AvevaGate.Mode == "ui-thread",
+            // Tell the Nexus Manager (update, or register when the add-in had no presence; background thread:
+            // never blocks or throws here). Prefix is now the address really bound.
+            ManagerClient.ListenerStarted(SimpleHttpServer.Prefix, AvevaGate.Mode == "ui-thread",
                 AVEVA_Nexus.Models.HealthInfo.VersionOf(typeof(HostConfig).Assembly));
 
             // Best effort: take the real databases into the guard now (all Blocked) so the panel and the first
@@ -69,14 +74,22 @@ namespace AVEVA_Nexus.Config
         public void Stop()
         {
             AVEVA_Nexus.Guard.HostConfigGuard.EnsureOutsideRun("Stop");
-            // Tell the Nexus Manager first (bye), while the listener still answers. Never throws.
-            ManagerClient.StopCurrent();
+            // Without presence, tell the Nexus Manager first (bye), while the listener still answers. Never throws.
+            ManagerClient.ListenerStopping();
             // Permissions die with the Nexus session even if stopping the listener throws: nothing stays granted,
             // the panel's cookies are void, and the next Start re-reads the databases.
-            AVEVA_Nexus.Guard.GuardStartup.StopSession(
-                () => _host?.Stop(),
-                () => SimpleHttpServer.Panel.Revoke(),
-                AVEVA_Nexus.Guard.GuardStartup.Clear);
+            try
+            {
+                AVEVA_Nexus.Guard.GuardStartup.StopSession(
+                    () => _host?.Stop(),
+                    () => SimpleHttpServer.Panel.Revoke(),
+                    AVEVA_Nexus.Guard.GuardStartup.Clear);
+            }
+            finally
+            {
+                // With presence: update with enabled false (the session stays listed, Nexus off). Never throws.
+                if (!IsRunning()) ManagerClient.ListenerStopped();
+            }
         }
 
         // True while the gateway is listening (so a button can tell "already started" from "stopped").
@@ -121,6 +134,37 @@ namespace AVEVA_Nexus.Config
             string nonce = SimpleHttpServer.Panel.IssueNonce(DateTime.UtcNow);
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
                 SimpleHttpServer.Prefix + "panel?nonce=" + nonce) { UseShellExecute = true });
+        }
+
+        // What the Nexus Manager window's commands do (protocol v2): the same paths as the PML panel, so every
+        // HostConfigGuard rule applies. ManagerCommandHandler runs them on E3D's interface thread when there is one.
+        internal static ManagerCommandHandler.Operations ManagerOperations()
+        {
+            return new ManagerCommandHandler.Operations
+            {
+                // Read-only, on the prefix Start would pick (a free loopback port unless one was chosen).
+                Enable = () =>
+                {
+                    var host = new HostConfig();
+                    if (host.IsRunning()) return;
+                    AVEVA_Nexus.Guard.HostConfigGuard.EnsureOutsideRun("Start");
+                    ReadOnlyMode.SetWritable(false);
+                    host.Start();
+                },
+                Disable = () =>
+                {
+                    var host = new HostConfig();
+                    if (host.IsRunning()) host.Stop();
+                },
+                SetWritable = writable => new HostConfig().SetWritable(writable),
+                PanelLink = () =>
+                {
+                    if (!new HostConfig().IsRunning())
+                        throw new InvalidOperationException("Nexus is off in this session: turn it on first");
+                    return ManagerCommandHandler.PanelUrl(SimpleHttpServer.Prefix,
+                        SimpleHttpServer.Panel.IssueNonce(DateTime.UtcNow));
+                },
+            };
         }
 
         // Add-in version, the same text as GET /api/Health (e.g. "1.1.0+3d20ae6").

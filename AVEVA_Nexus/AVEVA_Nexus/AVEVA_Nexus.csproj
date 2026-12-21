@@ -160,6 +160,7 @@
     <Compile Include="Validation\RequestGuards.cs" />
     <Compile Include="Http\PortSelection.cs" />
     <Compile Include="Integration\ManagerClient.cs" />
+    <Compile Include="Integration\ManagerCommandHandler.cs" />
     <Compile Include="Config\AutoStartPolicy.cs" />
     <!-- Pipe protocol shared with the Nexus Manager (also built as src\Nexus.Contracts\Nexus.Contracts.csproj). -->
     <Compile Include="..\..\src\Nexus.Contracts\ManagerProtocol.cs">
