@@ -23,10 +23,13 @@ namespace Nexus.Tests
     {
         const int Wait = 5000;
 
-        // The Manager's end of one connection: reads the add-in's JSON lines.
+        // The Manager's end of one connection: reads the add-in's JSON lines. Created like the Manager did in phase 1
+        // (no explicit buffers: on Windows a write then completes only when the add-in reads it), or over any
+        // connected stream (RendezvousPipe, to get the same semantics on Linux).
         internal sealed class FakeManager : IDisposable
         {
             readonly NamedPipeServerStream _pipe;
+            readonly Stream _stream;
             StreamReader _reader;
             Task<string> _pending;
 
@@ -34,10 +37,18 @@ namespace Nexus.Tests
             {
                 _pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous);
+                _stream = _pipe;
+            }
+
+            public FakeManager(Stream connected)
+            {
+                _stream = connected;
+                _reader = new StreamReader(_stream, new UTF8Encoding(false));
             }
 
             public bool WaitForClient()
             {
+                if (_pipe == null) return true;
                 if (!_pipe.WaitForConnectionAsync().Wait(Wait)) return false;
                 _reader = new StreamReader(_pipe, new UTF8Encoding(false));
                 return true;
@@ -70,16 +81,27 @@ namespace Nexus.Tests
                 return null;
             }
 
+            // A write the add-in does not read within timeoutMs fails the test instead of hanging the run (the
+            // Windows pipe deadlock: the add-in's reader stuck behind its own blocked write).
             public void Send(string line)
             {
+                if (!TrySend(line, Wait))
+                    throw new TimeoutException("the add-in did not read a Manager line within " + Wait + " ms: " + line);
+            }
+
+            public bool TrySend(string line, int timeoutMs)
+            {
                 byte[] bytes = new UTF8Encoding(false).GetBytes(line + "\n");
-                _pipe.Write(bytes, 0, bytes.Length);
-                _pipe.Flush();
+                try
+                {
+                    return _stream.WriteAsync(bytes, 0, bytes.Length).Wait(timeoutMs);
+                }
+                catch (AggregateException) { return false; }
             }
 
             public void Dispose()
             {
-                try { _pipe.Dispose(); } catch { }
+                try { _stream.Dispose(); } catch { }
             }
         }
 
