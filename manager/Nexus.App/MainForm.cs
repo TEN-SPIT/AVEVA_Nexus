@@ -33,6 +33,7 @@ internal sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer refresh = new() { Interval = 2000 };
     private IReadOnlyList<Session> sessions = [];
     private bool busy;
+    private string? selectNext; // a session just opened from here: selected as soon as it is in the list
 
     public MainForm(PipeNames names, Nexus.Manager.Sessions.ManagerHost registry)
     {
@@ -152,7 +153,7 @@ internal sealed class MainForm : Form
     {
         var s = Selected();
         enable.Enabled = !busy && s is { Enabled: false };
-        disable.Enabled = !busy && s is { Enabled: true };
+        disable.Enabled = !busy && s is { Enabled: true, Graphical: true }; // a background one is closed, not switched off
         edit.Enabled = !busy && s is { Enabled: true, Writable: false };
         readOnly.Enabled = !busy && s is { Writable: true };
         launch.Enabled = !busy && projects.SelectedItem is not null;
@@ -181,7 +182,9 @@ internal sealed class MainForm : Form
 
     private void Fill()
     {
-        var keep = Selected()?.SessionId;
+        var keep = selectNext ?? Selected()?.SessionId;
+        if (selectNext is not null && sessions.Any(s => s.SessionId == selectNext))
+            selectNext = null;
         list.BeginUpdate();
         list.Items.Clear();
         foreach (var s in sessions.OrderBy(s => s.Project).ThenBy(s => s.Module))
@@ -198,7 +201,10 @@ internal sealed class MainForm : Form
                 item.SubItems[1].Font = new Font(list.Font, FontStyle.Bold);
             list.Items.Add(item);
             if (s.SessionId == keep)
+            {
                 item.Selected = true;
+                item.Focused = true;
+            }
         }
         var known = sessions.Select(s => s.Pid).ToHashSet();
         var unregistered = 0;
@@ -294,7 +300,7 @@ internal sealed class MainForm : Form
             var runtime = RuntimeFolder.Find(store);
             if (runtime is null)
             {
-                Status("Falta la carpeta del runtime de Nexus para abrir sesiones: `nexus runtime <carpeta>`.", Edit);
+                Status("Falta la carpeta del runtime de Nexus para abrir sesiones: elígela en «Proyectos y contraseñas…».", Edit);
                 return;
             }
             foreach (var p in RuntimeFolder.Projects(runtime))
@@ -310,12 +316,9 @@ internal sealed class MainForm : Form
 
     private void EditProjects()
     {
-        var runtime = RuntimeFolder.Find(store);
+        var runtime = RuntimeFolder.Find(store) ?? ChooseRuntime();
         if (runtime is null)
-        {
-            Status("Falta la carpeta del runtime de Nexus: `nexus runtime <carpeta>`.", Edit);
             return;
-        }
         var keep = (projects.SelectedItem as RuntimeProject)?.Name;
         using var dialog = new ProjectsDialog(runtime);
         dialog.ShowDialog(this);
@@ -325,6 +328,38 @@ internal sealed class MainForm : Form
         var index = projects.Items.Cast<RuntimeProject>().ToList().FindIndex(p => p.Name == keep);
         if (index >= 0)
             projects.SelectedIndex = index;
+    }
+
+    /// <summary>
+    /// No runtime folder configured yet: ask for it (the folder with Start-Nexus.ps1 and config\projects.json) and keep
+    /// it in the Nexus config, as `nexus runtime &lt;folder&gt;` does.
+    /// </summary>
+    private string? ChooseRuntime()
+    {
+        using var pick = new FolderBrowserDialog
+        {
+            Description = "Carpeta del runtime de Nexus (la que tiene Start-Nexus.ps1)", UseDescriptionForTitle = true,
+        };
+        if (pick.ShowDialog(this) != DialogResult.OK)
+            return null;
+        var dir = pick.SelectedPath;
+        if (!File.Exists(Path.Combine(dir, "Start-Nexus.ps1")))
+        {
+            Status($"{dir} no tiene Start-Nexus.ps1: no es la carpeta del runtime.", Edit);
+            return null;
+        }
+        try
+        {
+            store.Save(store.Load() with { Runtime = dir });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Status(e.Message, Edit);
+            return null;
+        }
+        Status($"Carpeta del runtime: {dir}.", On);
+        LoadProjects();
+        return dir;
     }
 
     private async Task CloseAsync()
@@ -357,6 +392,7 @@ internal sealed class MainForm : Form
                 seconds => BeginInvoke(() => Status($"Abriendo {p.Name}: esperando a E3D ({seconds} s)…", Muted)),
                 CancellationToken.None);
             Status(result.Message, result.Session is null ? Edit : On);
+            selectNext = result.Session?.SessionId;
         });
     }
 

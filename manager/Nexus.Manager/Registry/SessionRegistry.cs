@@ -30,8 +30,18 @@ public sealed class SessionRegistry(TimeProvider time, IProcessProbe processes)
     /// Asks the add-in to switch Nexus on or off and waits until it reports so. Returns the session as it is then;
     /// throws <see cref="InvalidOperationException"/> with the reason when it did not happen.
     /// </summary>
-    public Task<Session> SwitchAsync(string sessionId, bool on, TimeSpan timeout, CancellationToken ct) =>
-        RequestAsync(sessionId, PipeMessage.Switch(sessionId, on), s => s.Enabled == on, timeout, ct);
+    public Task<Session> SwitchAsync(string sessionId, bool on, TimeSpan timeout, CancellationToken ct)
+    {
+        lock (gate)
+        {
+            // A background E3D runs Nexus from its start macro: switched off, it leaves the registry and nothing can
+            // reach it or switch it on again. It is closed instead.
+            if (!on && sessions.TryGetValue(sessionId, out var session) && !session.Graphical)
+                throw new InvalidOperationException(
+                    "A background session cannot be switched off: close it instead (Cerrar sesión, nexus stop or stop_session).");
+        }
+        return RequestAsync(sessionId, PipeMessage.Switch(sessionId, on), s => s.Enabled == on, timeout, ct);
+    }
 
     /// <summary>Read-only (false) or edit (true) in that session; waits until the add-in reports it, like SwitchAsync.</summary>
     public Task<Session> SetAccessAsync(string sessionId, bool writable, TimeSpan timeout, CancellationToken ct)

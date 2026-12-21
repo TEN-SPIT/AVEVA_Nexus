@@ -116,6 +116,20 @@ public class RegistryTests
     }
 
     [Fact]
+    public async Task A_background_session_is_never_switched_off()
+    {
+        var sent = new List<PipeMessage>();
+        new RegistrationHandler(registry, (m, _) => { sent.Add(m); return Task.CompletedTask; })
+            .Handle(Register.Replace("\"graphical\":true", "\"graphical\":false").ReplaceLineEndings(""));
+
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => registry.SwitchAsync("s1", false, TimeSpan.FromSeconds(1), CancellationToken.None));
+
+        Assert.Contains("close it instead", e.Message);
+        Assert.Empty(sent);
+    }
+
+    [Fact]
     public async Task Switch_reports_the_reason_silence_and_unknown_sessions()
     {
         RegistrationHandler? linked = null;

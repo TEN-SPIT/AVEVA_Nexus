@@ -79,7 +79,7 @@ public sealed class EndToEndTests : IAsyncLifetime
         await using var pipe = new NamedPipeClientStream(".", names.Registry, PipeDirection.InOut, PipeOptions.Asynchronous);
         await pipe.ConnectAsync(5000);
         var connection = new LineConnection(pipe);
-        await connection.WriteAsync(new { type = "register", sessionId = "sw", pid = Environment.ProcessId, port = addIn.Port },
+        await connection.WriteAsync(new { type = "register", sessionId = "sw", pid = Environment.ProcessId, port = addIn.Port, graphical = true },
             CancellationToken.None);
         await connection.ReadLineAsync(CancellationToken.None);
 

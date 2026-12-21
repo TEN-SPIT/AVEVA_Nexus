@@ -130,3 +130,44 @@ public sealed class LaunchLockTests
         }
     }
 }
+
+public sealed class ProcessTreeTests
+{
+    [Fact]
+    public void Only_the_E3D_console_beside_des_is_picked()
+    {
+        ProcessTree.Entry[] all =
+        [
+            new(10, 1, "mon.exe"), new(20, 10, "des.exe"), new(21, 10, "PDMSConsole.exe"), new(22, 10, "conhost.exe"),
+            new(30, 99, "des.exe"), new(31, 99, "PDMSConsole.exe"),
+        ];
+        Assert.Equal([21], ProcessTree.SiblingConsoles(all, 20));
+        Assert.Empty(ProcessTree.SiblingConsoles(all, 77));
+    }
+
+    [Fact]
+    public void The_snapshot_sees_this_process_and_its_parent()
+    {
+        var me = ProcessTree.Snapshot().Single(e => e.Pid == Environment.ProcessId);
+        Assert.True(me.ParentPid > 0);
+    }
+}
+
+public sealed class LaunchMessageTests
+{
+    private static readonly RuntimeProject Paragon = new("PAR", "DEMO", "/A", "PARAGON", "ME", "password");
+
+    [Fact]
+    public void A_session_left_in_the_Monitor_is_reported()
+    {
+        var message = SessionLauncher.Describe(Paragon, Sessions.Make("s") with { Module = "Monitor" }, null);
+        Assert.Contains("stayed in the Monitor", message);
+        Assert.Contains("PARAGON", message);
+    }
+
+    [Fact]
+    public void A_session_in_its_module_says_which()
+    {
+        Assert.Contains("in Paragon, read-only", SessionLauncher.Describe(Paragon, Sessions.Make("s") with { Module = "Paragon" }, null));
+    }
+}

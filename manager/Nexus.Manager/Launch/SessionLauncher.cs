@@ -27,6 +27,20 @@ public sealed partial class SessionLauncher(string runtime, PipeNames names)
 
     /// <param name="list">The live sessions, asked again every second.</param>
     /// <param name="progress">Called every few seconds with the seconds waited.</param>
+    /// <summary>
+    /// What a person reads once the session registered. E3D stays in the Monitor, without a word on the console, when
+    /// the module cannot be entered (seen live: PARAGON on an MDB without catalogue databases): say so.
+    /// </summary>
+    public static string Describe(RuntimeProject project, Session session, string? mdb)
+    {
+        var where = $"E3D {project.Project} {session.Mdb ?? mdb ?? project.Mdb}";
+        return string.Equals(session.Module, "Monitor", StringComparison.OrdinalIgnoreCase)
+               && !string.Equals(project.Module, "MONITOR", StringComparison.OrdinalIgnoreCase)
+            ? $"{where} is open in the background, read-only, but it stayed in the Monitor: it could not enter {project.Module} " +
+              "(that MDB may not have the databases the module needs). Close it with stop_session and try another MDB."
+            : $"{where} is open in the background in {session.Module ?? project.Module}, read-only.";
+    }
+
     public async Task<LaunchResult> StartAsync(string name, string? mdb, Func<CancellationToken, Task<IReadOnlyList<Session>?>> list,
         TimeSpan timeout, Action<int>? progress, CancellationToken ct)
     {
@@ -101,7 +115,7 @@ public sealed partial class SessionLauncher(string runtime, PipeNames names)
             await Task.Delay(TimeSpan.FromSeconds(1), ct);
             var sessions = await list(ct);
             if (sessions?.FirstOrDefault(s => s.LaunchId == launchId) is { } session)
-                return new LaunchResult("started", session, $"E3D {project.Project} {session.Mdb ?? mdb ?? project.Mdb} is open in the background, read-only.");
+                return new LaunchResult("started", session, Describe(project, session, mdb));
             if (ReadLoginFailure(log, launchedAt) is { } failure)
                 throw new InvalidOperationException(
                     $"E3D refused the login: {failure}. Save the password again in the Nexus program (or `nexus login {project.Name}`).");

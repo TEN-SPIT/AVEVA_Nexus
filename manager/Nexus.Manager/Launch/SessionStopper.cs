@@ -25,11 +25,24 @@ public static class SessionStopper
         catch (ArgumentException) { return; } // already gone
         using (e3d)
         {
-            if (!e3d.ProcessName.Equals("des", StringComparison.OrdinalIgnoreCase)
-                && !e3d.ProcessName.Equals("cata", StringComparison.OrdinalIgnoreCase))
+            // des: Design, cata: Paragon, mon: a session that stayed in the Monitor.
+            if (!new[] { "des", "cata", "mon" }.Contains(e3d.ProcessName, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidOperationException($"PID {session.Pid} is {e3d.ProcessName}, not E3D: not stopped.");
+            var consoles = ProcessTree.SiblingConsoles(ProcessTree.Snapshot(), session.Pid);
             e3d.Kill(entireProcessTree: true);
             e3d.WaitForExit(10_000);
+            foreach (var id in consoles)
+            {
+                try
+                {
+                    using var console = Process.GetProcessById(id);
+                    console.Kill(entireProcessTree: true);
+                }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    // already gone
+                }
+            }
         }
     }
 }

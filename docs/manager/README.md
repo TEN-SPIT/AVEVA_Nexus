@@ -42,8 +42,13 @@ none; `-Unregister` removes them. Run it again after each deploy.
    saved, replaced or removed in the Windows Credential Manager (`NexusMCP/<PROJECT>/<USER>`), never in a file;
    the dialog only shows whether one is stored. Several background sessions of one project can run at once; they
    start one after the other, because two E3D starting at the same moment collide on E3D's own init log.
-   *Cerrar sesión* closes a background session Nexus started, without saving. It is never offered for an E3D
-   with a window: that is your own session.
+   *Cerrar sesión* closes a background session Nexus started (E3D and its console), without saving. It is never
+   offered for an E3D with a window: that is your own session. A background session cannot be switched off
+   (*Desactivar*): it runs Nexus from its start macro, and switched off it would leave the registry with nothing able
+   to reach it; it is closed instead. A session opened from the window is selected as soon as it appears.
+   If no runtime folder is set yet, *Proyectos y contraseñas…* asks for it (the folder with `Start-Nexus.ps1`).
+   Paragon needs an MDB with catalogue databases: on an MDB without them E3D stays in the Monitor, and the launch
+   says so.
 3. **From Claude.** `list_projects`, `start_session` and `stop_session` do the same as 2, with the stored
    password.
 
