@@ -67,6 +67,17 @@ jobs:
           NEXUS_PANEL_HTML: ${{ github.workspace }}/AVEVA_Nexus/AVEVA_Nexus/Panel/panel.html
         run: dotnet run --project tests/Nexus.Tests.Core -- --junit "$RUNNER_TEMP/test-results.xml"
 
+  manager:
+    name: Nexus Manager tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Tests
+        run: dotnet test manager
+
   scan:
     name: Sensitive-data scan
     runs-on: ubuntu-latest
