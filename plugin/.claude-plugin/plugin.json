@@ -2,7 +2,7 @@
   "name": "nexus",
   "displayName": "Nexus for AVEVA E3D",
   "version": "1.1.0",
-  "description": "Skills and the Nexus Manager MCP server for working with live AVEVA E3D sessions: choose a session, read the model efficiently, PML rules.",
+  "description": "Skills and the Nexus Manager MCP server for working with live AVEVA E3D sessions: choose a session, read the model efficiently, edit the live session safely, PML rules.",
   "author": {
     "name": "TEN-SPIT",
     "url": "https://github.com/TEN-SPIT"

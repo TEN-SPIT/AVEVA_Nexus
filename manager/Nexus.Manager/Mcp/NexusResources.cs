@@ -15,4 +15,8 @@ public sealed class NexusResources(ISessionSource sessions, SessionSelector sele
     [McpServerResource(UriTemplate = "nexus://guide/pml", Name = "guide_pml", MimeType = "text/markdown")]
     [Description("Concise PML cheat-sheet for this server.")]
     public static string GuidePml() => Guide.Pml;
+
+    [McpServerResource(UriTemplate = "nexus://guide/safety", Name = "guide_safety", MimeType = "text/markdown")]
+    [Description("Write safety rules: who grants edit permission (the person, in the Manager window and the Permisos panel), saving, scans.")]
+    public static string GuideSafety() => Guide.Safety;
 }

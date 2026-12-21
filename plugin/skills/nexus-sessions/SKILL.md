@@ -75,7 +75,8 @@ switch to another session with the same project.
 - Sessions start read-only; `writable` / `ReadOnly` reflect what the person set in the Manager window (Modo
   Lectura / Edición) or in the Nexus panel of that E3D. Nothing you call can make a session writable; if a task
   needs edit mode, ask the person to switch it in the Manager window.
-- Phase 1 has no write tools at all. For PML rules kept for later, see the `nexus-pml` skill.
+- The write tools (`run_pml`, `save_work`...) are refused on a read-only session. For editing, follow the
+  `nexus-edit-safe` skill; for PML rules, `nexus-pml`.
 
 ## One busy session blocks its own calls
 
