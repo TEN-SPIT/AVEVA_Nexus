@@ -1,18 +1,20 @@
 using Nexus.Manager.Config;
+using Nexus.Manager.Credentials;
 
 namespace Nexus.Manager.Cli;
 
-/// <summary><c>nexus project add|list|remove</c>. Projects are only stored in phase 1; launching comes later.</summary>
+/// <summary><c>nexus project add|list|remove</c>: the projects the Manager can launch (no password: see <c>nexus login</c>).</summary>
 public static class ProjectCommand
 {
     private static readonly string[] Options = ["project", "mdb", "module", "module3d", "user", "auth", "product", "init", "mon"];
 
-    public static int Run(string[] args, ConfigStore store, TextWriter output, TextWriter error)
+    public static int Run(string[] args, ConfigStore store, TextWriter output, TextWriter error, ICredentialStore? credentials = null)
     {
+        credentials ??= new UnavailableCredentialStore();
         switch (args)
         {
             case ["list"]:
-                List(store.Load(), store, output);
+                List(store.Load(), store, output, credentials);
                 return 0;
             case ["add", var name, .. var rest] when !name.StartsWith("--"):
                 return Add(name, rest, store, output, error);
@@ -75,7 +77,7 @@ public static class ProjectCommand
         return 0;
     }
 
-    private static void List(ManagerConfig config, ConfigStore store, TextWriter output)
+    private static void List(ManagerConfig config, ConfigStore store, TextWriter output, ICredentialStore credentials)
     {
         if (config.Projects.Count == 0)
         {
@@ -83,10 +85,11 @@ public static class ProjectCommand
             return;
         }
         Table.Write(output,
-            ["NAME", "PRODUCT", "PROJECT", "MDB", "MODULE", "USER", "AUTH", "AUTO-ENABLE"],
+            ["NAME", "PRODUCT", "PROJECT", "MDB", "MODULE", "USER", "AUTH", "LOGIN", "AUTO-ENABLE"],
             config.Projects.Select(p => new[]
             {
                 p.Key, p.Value.Product, p.Value.Project, p.Value.Mdb ?? "", p.Value.Module, p.Value.User ?? "", p.Value.Auth ?? "",
+                ProjectLookup.LoginState(p.Value, credentials),
                 p.Value.AutoEnable ? "yes" : "no",
             }));
     }

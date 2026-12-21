@@ -23,6 +23,13 @@ public static class CommandLine
                                       --auth --product --init --mon, and --auto-enable (turn Nexus
                                       on by itself in every E3D of this project)
           project remove <name>       remove a project
+          login set <project> [--user U]
+                                      store the E3D password of a project in the Windows Credential Manager
+                                      (typed hidden; never on the command line)
+          login remove <project> [--user U]
+                                      remove it
+          config show | set <key> <value> | unset <key>
+                                      launch settings: runtime, addin, rundir, launch-timeout
 
         Environment: NEXUS_MANAGER_PIPE (pipe name, default nexus-manager), NEXUS_CONFIG (config file),
         NEXUS_MANAGER_UI_PORT (Manager window port, default 5090), NEXUS_LOG_LEVEL (stderr log level, default Information).
@@ -43,7 +50,13 @@ public static class CommandLine
             case "sessions":
                 return await SessionsCommand.RunAsync(new ControlClient(names), Console.Out, Console.Error);
             case "project":
-                return ProjectCommand.Run(args[1..], ConfigStore.FromEnvironment(), Console.Out, Console.Error);
+                return ProjectCommand.Run(args[1..], ConfigStore.FromEnvironment(), Console.Out, Console.Error,
+                    Credentials.CredentialStores.ForThisMachine());
+            case "login":
+                return LoginCommand.Run(args[1..], ConfigStore.FromEnvironment(), Credentials.CredentialStores.ForThisMachine(),
+                    Console.Out, Console.Error);
+            case "config":
+                return ConfigCommand.Run(args[1..], ConfigStore.FromEnvironment(), Console.Out, Console.Error);
             case null or "help" or "-h" or "--help":
                 Console.Out.WriteLine(Usage);
                 return args.Length == 0 ? 1 : 0;
