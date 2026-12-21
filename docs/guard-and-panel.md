@@ -16,8 +16,10 @@ database), `CurrentDb`, `ParkAtWorld`, `SaveWork`, `DiscardChanges`, `ClaimedRef
 and MDB-change event listeners (`SetTouchListener`, `SetMdbListener`). Verified live on 2026-11-24 (E3D 3.1.8, staging session): the Nexus start, the panel (login by one-time link, tabs, per-database
 states), the static scan refusals, the run-time claim/change events (a script that created an element in a blocked database was
 caught and switched Nexus to read-only) and `ClaimedRefs` (after a fix: E3D leaves a STRING, not an ARRAY, when there are no
-claims). **Not working yet:** `DiscardChanges` (`QuitWork(Db[])` returned true but the created elements survived; the
-call now checks the database state and reports an error instead of "ok"). Still unverified: `SaveWork`, `ChangedElements`.
+claims). **Fixed, not yet re-checked live:** `DiscardChanges`. `QuitWork(Db[])` alone returned true but the created
+elements survived: it only marks the work as abandoned, and the session drops it at the next `GetWork`. Discard now runs
+`QuitWork`, then `GetWork` on that database, then checks that the database has no unsaved user changes left
+(`Guard/DiscardSequence.cs`), and reports an error otherwise. Still unverified: `SaveWork`, `ChangedElements`.
 The panel offers Discard only next to a violation.
 
 Until they are verified, treat the guard as

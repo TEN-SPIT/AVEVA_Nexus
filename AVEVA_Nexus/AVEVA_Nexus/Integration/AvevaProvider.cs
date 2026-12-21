@@ -633,17 +633,30 @@ namespace AVEVA_Nexus.Integration
         {
             AvevaGate.Run(() =>
             {
-                // Verified live: the panel reported "ok" while the created element survived, so the result of
-                // QuitWork must be checked, not assumed.
+                // Verified live: QuitWork alone returned true and the created elements survived. See DiscardSequence.
                 Db target = RequireDb(db);
-                bool returned = MDB.CurrentMDB.QuitWork(new[] { target });
-                // Verified live: QuitWork(Db[]) returned true yet the created elements survived. Trust the database
-                // state, not the return value.
-                if (!returned || target.HasChangedThisSession)
-                    throw new NexusException("E3D did not discard the changes of " + db + " (QuitWork returned "
-                        + returned + ", still changed: " + target.HasChangedThisSession + ")", 500);
+                Guard.DiscardSequence.Run(db,
+                    () => MDB.CurrentMDB.QuitWork(new[] { target }),
+                    () => MDB.CurrentMDB.GetWork(new[] { target }),
+                    () => StillChanged(target, db));
                 return true;
             });
+        }
+
+        // After a discard: the user's changes of that database if the API lists them, else the database's own flag.
+        private static bool StillChanged(Db target, string db)
+        {
+            try
+            {
+                DbUserChanges changes = MDB.CurrentUserChanges;
+                if (changes != null)
+                    return ChangedElementsOf(changes).Any(e => string.Equals(DbNameOf(e), db, StringComparison.OrdinalIgnoreCase));
+            }
+            catch (Exception ex)
+            {
+                Logging.NexusLogger.Error(ex);
+            }
+            return target.HasChangedThisSession;
         }
 
         // PML route (Q CLAIMLIST): no API member lists this session's claims. The output format is unverified.
