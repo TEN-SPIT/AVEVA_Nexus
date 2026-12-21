@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nexus MCP</title>
+<style>
+:root {
+  --bg: #f4f5f7; --surface: #ffffff; --text: #1d2330; --muted: #5d6677; --line: #d9dde5;
+  --accent: #2f5fb3; --accent-text: #ffffff;
+  --blocked: #b3261e; --blocked-bg: #fbe4e2;
+  --value: #8a6100; --value-bg: #fdf0cf;
+  --write: #1e7a3c; --write-bg: #dcf1e2;
+  --danger: #b3261e; --danger-bg: #fbe4e2; --warn-bg: #fdf0cf; --warn: #6b4a00;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14171d; --surface: #1d222b; --text: #e6e9ef; --muted: #98a1b3; --line: #343b48;
+    --accent: #6c9bf0; --accent-text: #0d1220;
+    --blocked: #ff8a80; --blocked-bg: #4a1f1c;
+    --value: #f2c14e; --value-bg: #4a3a10;
+    --write: #6fd58f; --write-bg: #17381f;
+    --danger: #ff8a80; --danger-bg: #4a1f1c; --warn-bg: #4a3a10; --warn: #f2c14e;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, "Segoe UI", sans-serif; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 16px; margin: 0; }
+.meta { color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 14px; flex: 1; min-width: 0; }
+.meta b { color: var(--text); font-weight: 600; }
+button { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+button.panic { background: var(--blocked); color: #fff; border-color: var(--blocked); font-weight: 700; }
+button.mode.edit { background: var(--write-bg); color: var(--write); border-color: var(--write); }
+button.mode.ro { background: var(--value-bg); color: var(--value); border-color: var(--value); }
+.bar { padding: 8px 16px; font-weight: 600; }
+.bar.stale { background: var(--warn-bg); color: var(--warn); }
+.bar.msg { background: var(--danger-bg); color: var(--danger); display: flex; justify-content: space-between; gap: 8px; }
+.hidden { display: none !important; }
+nav.tabs { display: flex; gap: 4px; padding: 0 16px; background: var(--surface); border-bottom: 2px solid var(--line); }
+nav.tabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: 10px 14px 7px; font-size: 15px; margin-bottom: -2px; }
+nav.tabs button[aria-selected="true"] { border-bottom-color: var(--accent); font-weight: 700; }
+nav.tabs .alert { color: var(--danger); font-weight: 700; }
+main { padding: 12px 16px 32px; }
+section.pane { display: none; }
+section.pane.active { display: block; }
+.group { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; margin-bottom: 14px; overflow: hidden; }
+.group-head { display: flex; align-items: center; gap: 12px; padding: 8px 12px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.group-head h3 { margin: 0; font-size: 14px; flex: 1; }
+.row { display: grid; grid-template-columns: minmax(120px, 2fr) minmax(90px, 1fr) auto minmax(70px, .6fr) auto; gap: 8px 12px; align-items: center; padding: 7px 12px; border-top: 1px solid var(--line); }
+.group-head + .row { border-top: 0; }
+.name { font-weight: 600; overflow-wrap: anywhere; }
+.muted { color: var(--muted); }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; padding: 3px 9px; font-size: 12px; font-weight: 600; }
+.seg button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 4px 4px 0; }
+.seg button.on.blocked { background: var(--blocked-bg); color: var(--blocked); border-color: var(--blocked); }
+.seg button.on.valueonly { background: var(--value-bg); color: var(--value); border-color: var(--value); }
+.seg button.on.write { background: var(--write-bg); color: var(--write); border-color: var(--write); }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 700; }
+.badge.blocked { background: var(--blocked-bg); color: var(--blocked); }
+.badge.valueonly { background: var(--value-bg); color: var(--value); }
+.badge.write { background: var(--write-bg); color: var(--write); }
+table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); }
+th, td { text-align: left; padding: 6px 10px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+th { color: var(--muted); font-weight: 600; border-top: 0; }
+tr.violation td { background: var(--danger-bg); color: var(--danger); }
+tr.violation.ack td { opacity: .6; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; }
+.card h3 { margin: 0 0 6px; font-size: 14px; }
+.card ul { margin: 4px 0 0; padding-left: 20px; }
+h2.sub { font-size: 14px; margin: 14px 0 6px; }
+.empty { color: var(--muted); padding: 12px 0; }
+.inline-confirm { display: inline-flex; gap: 6px; align-items: center; }
+code, .mono { font-family: Consolas, "Courier New", monospace; font-size: 12px; }
+@media (max-width: 760px) { .row { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="h-title"></h1>
+  <div class="meta" id="h-meta"></div>
+  <button id="btn-mode" class="mode" type="button"></button>
+  <button id="btn-panic" class="panic" type="button"></button>
+</header>
+<div id="bar-stale" class="bar stale hidden"></div>
+<div id="bar-render" class="bar msg hidden"></div>
+<div id="bar-msg" class="bar msg hidden"><span id="msg-text"></span><button id="msg-close" type="button">x</button></div>
+<nav class="tabs" role="tablist">
+  <button id="tab-permisos" role="tab" aria-selected="true" aria-controls="panel-permisos" type="button"></button>
+  <button id="tab-cambios" role="tab" aria-selected="false" aria-controls="panel-cambios" type="button"></button>
+  <button id="tab-sesiones" role="tab" aria-selected="false" aria-controls="panel-sesiones" type="button"></button>
+  <button id="tab-actividad" role="tab" aria-selected="false" aria-controls="panel-actividad" type="button"></button>
+</nav>
+<main>
+  <section id="panel-permisos" class="pane active" role="tabpanel"></section>
+  <section id="panel-cambios" class="pane" role="tabpanel"></section>
+  <section id="panel-sesiones" class="pane" role="tabpanel"></section>
+  <section id="panel-actividad" class="pane" role="tabpanel"></section>
+</main>
+<script>
+(function () {
+'use strict';
+// All UI text lives here (Spanish); translate by replacing this table.
+const T = {
+  title: 'Nexus MCP',
+  project: 'Proyecto', mdb: 'MDB', version: 'E3D', port: 'Puerto', user: 'Usuario', module: 'Modulo',
+  modeEdit: 'EDICION', modeRo: 'SOLO LECTURA', modeToEdit: 'Pasar a edicion', modeToRo: 'Pasar a solo lectura',
+  panic: 'PANICO',
+  stale: 'Datos antiguos: el servidor no responde o la sesion no esta activa.',
+  offline: 'Datos antiguos: sin conexion con Nexus.',
+  close: 'Cerrar',
+  tabPermisos: 'Permisos', tabCambios: 'Cambios', tabSesiones: 'Sesiones', tabActividad: 'Actividad',
+  colName: 'Base de datos', colAccess: 'Acceso', colState: 'Estado', colChanges: 'Cambios', colSave: 'Guardar',
+  setAll: 'Todas:',
+  blocked: 'BLOQUEADA', valueonly: 'SOLO VALOR', write: 'ESCRITURA',
+  blockedBtn: 'Bloquear', valueonlyBtn: 'Solo valor', writeBtn: 'Escritura',
+  readOnlyDb: 'La base de datos es de solo lectura',
+  pending: 'pendientes', noPending: 'sin cambios',
+  save: 'Guardar', saved: 'Guardado',
+  noDbs: 'Sin bases de datos (sin datos de la sesion).',
+  changesTitle: 'Bases de datos con cambios sin guardar', noChanges: 'No hay cambios sin guardar.',
+  unavailable: 'no disponible', claims: 'Elementos reclamados',
+  sessionsTitle: 'Sesiones', onlyThis: 'solo esta sesion', thisSession: 'Esta sesion',
+  violations: 'Violaciones', noViolations: 'Sin violaciones.',
+  acknowledge: 'Reconocer', discard: 'Descartar cambios', discardAsk: 'Descartar los cambios sin guardar de', discardWarn: 'Se pierden TAMBIEN tus cambios manuales sin guardar en esa BD.', yes: 'Si, descartar', no: 'Cancelar',
+  acked: 'reconocida',
+  activity: 'Actividad reciente', noActivity: 'Sin actividad.',
+  colTime: 'Hora', colTool: 'Herramienta', colStatus: 'Estado', colDetail: 'Detalle', colDb: 'DB', colKind: 'Tipo',
+  loading: 'Cargando...', timeout: 'Tiempo de espera agotado', renderFailed: 'Error al dibujar el panel (los datos llegaron bien; ver consola del navegador).', more: 'mas (no mostradas)', requestFailed: 'Peticion fallida', badResponse: 'Respuesta no valida'
+};
+
+const STATE_URL = '/api/Monitor/State';
+const POLL_MS = 2000;
+const FETCH_TIMEOUT_MS = 5000; // a hung request aborts after this, so polling recovers
+const MAX_ROWS = 200;          // newest rows rendered per list in the Actividad tab
+const TABS = ['permisos', 'cambios', 'sesiones', 'actividad'];
+let data = null, offline = false, renderBroken = false, lastRaw = '', activeTab = 'permisos', confirmDb = null, busy = false;
+
+const $ = (id) => document.getElementById(id);
+
+// Safe DOM builder: every string goes in through textContent, never HTML parsing.
+function h(tag, attrs, kids) {
+  const e = document.createElement(tag);
+  if (attrs) for (const k of Object.keys(attrs)) {
+    const v = attrs[k];
+    if (v === false || v == null) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = String(v);
+    else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : String(v));
+  }
+  (kids || []).forEach((c) => { if (c != null) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+  return e;
+}
+function clear(e) { e.textContent = ''; }
+function arr(x) { return Array.isArray(x) ? x : []; }
+function time(utc) {
+  const d = new Date(utc);
+  return isNaN(d.getTime()) ? String(utc == null ? '' : utc) : d.toLocaleTimeString();
+}
+
+function showMsg(text) { $('msg-text').textContent = text; $('bar-msg').classList.remove('hidden'); clearTimeout(showMsg.t); showMsg.t = setTimeout(hideMsg, 8000); }
+function hideMsg() { $('bar-msg').classList.add('hidden'); }
+
+// fetch + read the whole body under one AbortController timeout. Throws on network error or timeout.
+async function request(url, opts) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const r = await fetch(url, Object.assign({ credentials: 'same-origin', signal: ctl.signal }, opts));
+    const text = await r.text();
+    return { status: r.status, text: text };
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new Error(T.timeout);
+    throw e;
+  } finally { clearTimeout(timer); }
+}
+
+async function api(path, body) {
+  try {
+    const r = await request(path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {})
+    });
+    let j = null;
+    try { j = JSON.parse(r.text); } catch (e) { j = null; }
+    if (!j) { showMsg(T.badResponse + ' (' + r.status + ')'); return null; }
+    if (!j.Success) { showMsg(j.Error || T.requestFailed); return null; }
+    return j;
+  } catch (e) {
+    showMsg(T.requestFailed + ': ' + e.message);
+    return null;
+  }
+}
+async function act(path, body) { const j = await api(path, body); await poll(); return j; }
+
+async function poll() {
+  if (busy) return;
+  busy = true;
+  try {
+    let j = null;
+    try {
+      const r = await request(STATE_URL, { cache: 'no-store' });
+      try { j = JSON.parse(r.text); } catch (e) { j = null; }
+    } catch (e) {
+      // network error or timeout: only this counts as offline
+      offline = true;
+      safeRender(data == null);
+      return;
+    }
+    if (j && j.Success && j.Data) {
+      offline = false;
+      const d = j.Data;
+      const key = JSON.stringify(Object.assign({}, d, { serverTimeUtc: 0 }));
+      const changed = key !== lastRaw || data == null;
+      data = d;
+      if (changed) { if (safeRender(true)) lastRaw = key; }
+      else safeRender(false);
+    } else {
+      offline = true;
+      if (j && j.Error) showMsg(j.Error);
+      safeRender(data == null);
+    }
+  } finally { busy = false; }
+}
+
+// Renders when asked; a render exception sets the render-error banner, never the offline one.
+function safeRender(doRender) {
+  let ok = true;
+  if (doRender) {
+    try { render(); renderBroken = false; }
+    catch (e) { renderBroken = true; ok = false; if (window.console) console.error(e); }
+  }
+  renderBars();
+  return ok;
+}
+
+function renderBars() {
+  const stale = offline || (data && data.stale);
+  const bar = $('bar-stale');
+  bar.textContent = offline ? T.offline : T.stale;
+  bar.classList.toggle('hidden', !stale);
+  const rb = $('bar-render');
+  rb.textContent = T.renderFailed;
+  rb.classList.toggle('hidden', !renderBroken);
+}
+
+function setTab(name) {
+  activeTab = name;
+  TABS.forEach((t) => {
+    $('tab-' + t).setAttribute('aria-selected', t === name ? 'true' : 'false');
+    $('panel-' + t).classList.toggle('active', t === name);
+  });
+  safeRender(true);
+}
+
+function stateBadge(s) {
+  const k = (s === 'blocked' || s === 'valueonly' || s === 'write') ? s : 'blocked';
+  return h('span', { class: 'badge ' + k, text: T[k] });
+}
+
+function segmented(current, readOnly, onPick) {
+  const opts = [['blocked', T.blockedBtn], ['valueonly', T.valueonlyBtn], ['write', T.writeBtn]];
+  return h('span', { class: 'seg' }, opts.map((o) => {
+    const disabled = o[0] === 'write' && readOnly;
+    return h('button', {
+      type: 'button', class: o[0] + (current === o[0] ? ' on' : ''), text: o[1],
+      'aria-pressed': current === o[0] ? 'true' : 'false',
+      disabled: disabled, title: disabled ? T.readOnlyDb : false,
+      onclick: () => onPick(o[0])
+    });
+  }));
+}
+
+function renderHeader(d) {
+  const s = (d && d.session) || {};
+  const editing = d && d.mode === 'edit';
+  clear($('h-title')); $('h-title').textContent = T.title;
+  const meta = $('h-meta'); clear(meta);
+  [[T.project, s.project], [T.mdb, s.mdb], [T.version, s.e3dVersion], [T.port, s.port], [T.user, s.user], [T.module, s.module]]
+    .forEach((p) => { if (p[1] != null && p[1] !== '') meta.appendChild(h('span', null, [p[0] + ': ', h('b', { text: p[1] })])); });
+  const bm = $('btn-mode');
+  bm.className = 'mode ' + (editing ? 'edit' : 'ro');
+  bm.textContent = (editing ? T.modeEdit : T.modeRo) + ' - ' + (editing ? T.modeToRo : T.modeToEdit);
+  bm.disabled = !d;
+  $('btn-panic').textContent = T.panic;
+}
+
+function renderPermisos(dbs) {
+  const root = $('panel-permisos'); clear(root);
+  if (!dbs.length) { root.appendChild(h('div', { class: 'empty', text: data ? T.noDbs : T.loading })); return; }
+  const groups = {};
+  dbs.forEach((db) => { const t = db.type || '?'; (groups[t] = groups[t] || []).push(db); });
+  Object.keys(groups).sort().forEach((type) => {
+    const list = groups[type];
+    const states = list.map((x) => x.state);
+    const common = states.every((x) => x === states[0]) ? states[0] : null;
+    const allRo = list.every((x) => x.isReadOnly);
+    const g = h('div', { class: 'group' });
+    g.appendChild(h('div', { class: 'group-head' }, [
+      h('h3', { text: type + ' (' + list.length + ')' }),
+      h('span', { class: 'muted', text: T.setAll }),
+      segmented(common, allRo, async (st) => {
+        for (const db of list) {
+          if (st === 'write' && db.isReadOnly) continue;
+          if (db.state === st) continue;
+          const j = await api('/api/Guard/Set', { db: db.name, state: st });
+          if (!j) break;
+        }
+        await poll();
+      })
+    ]));
+    list.forEach((db) => {
+      const n = arr(db.changed).length;
+      g.appendChild(h('div', { class: 'row' }, [
+        h('span', { class: 'name', text: db.name }),
+        h('span', { class: 'muted', text: db.access || '' }),
+        h('span', null, [stateBadge(db.state), ' ', segmented(db.state, !!db.isReadOnly, (st) => act('/api/Guard/Set', { db: db.name, state: st }))]),
+        h('span', { class: db.hasChanged ? '' : 'muted', text: db.hasChanged ? (n ? n + ' ' + T.pending : T.pending) : T.noPending }),
+        h('button', { type: 'button', class: 'primary', text: T.save, disabled: !db.hasChanged, onclick: async () => { const j = await act('/api/Work/Save', { db: db.name }); if (j) showMsg(T.saved + ': ' + db.name); } })
+      ]));
+    });
+    root.appendChild(g);
+  });
+}
+
+function renderCambios(dbs, claims) {
+  const root = $('panel-cambios'); clear(root);
+  const changed = dbs.filter((x) => x.hasChanged);
+  root.appendChild(h('h2', { class: 'sub', text: T.changesTitle }));
+  if (!changed.length) root.appendChild(h('div', { class: 'empty', text: T.noChanges }));
+  changed.forEach((db) => {
+    const card = h('div', { class: 'card' }, [h('h3', { text: db.name })]);
+    if (db.changed == null) card.appendChild(h('div', { class: 'muted', text: T.unavailable }));
+    else card.appendChild(h('ul', null, arr(db.changed).map((c) => h('li', { class: 'mono', text: c }))));
+    root.appendChild(card);
+  });
+  if (claims.length) {
+    root.appendChild(h('h2', { class: 'sub', text: T.claims + ' (' + claims.length + ')' }));
+    root.appendChild(h('div', { class: 'card' }, [h('ul', null, claims.map((c) => h('li', { class: 'mono', text: c })))]));
+  }
+}
+
+function renderSesiones(d) {
+  const root = $('panel-sesiones'); clear(root);
+  const s = d.session || {};
+  const mine = [s.user, s.module, s.project && s.mdb ? s.project + '/' + s.mdb : null].filter(Boolean).join(' - ');
+  root.appendChild(h('div', { class: 'card' }, [h('h3', { text: T.thisSession }), h('div', { text: mine })]));
+  const others = arr(d.sessions);
+  root.appendChild(h('h2', { class: 'sub', text: T.sessionsTitle + ' (' + others.length + ')' }));
+  if (!others.length) root.appendChild(h('div', { class: 'empty', text: T.onlyThis }));
+  else root.appendChild(h('div', { class: 'card' }, [h('ul', null, others.map((x) => h('li', { text: x })))]));
+}
+
+function renderActividad(d) {
+  const root = $('panel-actividad'); clear(root);
+  const violAll = arr(d.violations).slice().sort((a, b) => String(b.Utc).localeCompare(String(a.Utc)));
+  const viol = violAll.slice(0, MAX_ROWS);
+  const pendingViol = violAll.filter((v) => !v.Acknowledged);
+  const head = h('h2', { class: 'sub', text: T.violations + ' (' + violAll.length + ')' });
+  root.appendChild(head);
+  if (!violAll.length) root.appendChild(h('div', { class: 'empty', text: T.noViolations }));
+  else {
+    root.appendChild(h('div', { style: 'margin-bottom:6px' }, [
+      h('button', { type: 'button', text: T.acknowledge, disabled: !pendingViol.length, onclick: () => act('/api/Guard/Acknowledge', {}) })
+    ]));
+    const tb = h('tbody');
+    viol.forEach((v) => {
+      let actions;
+      if (confirmDb === v.Db && v.Db != null) {
+        actions = h('span', { class: 'inline-confirm' }, [
+          h('span', { text: T.discardAsk + ' ' + v.Db + '? ' + T.discardWarn }),
+          h('button', { type: 'button', class: 'panic', text: T.yes, onclick: async () => { confirmDb = null; await act('/api/Guard/Discard', { db: v.Db }); } }),
+          h('button', { type: 'button', text: T.no, onclick: () => { confirmDb = null; safeRender(true); } })
+        ]);
+      } else {
+        actions = h('button', { type: 'button', text: T.discard, onclick: () => { confirmDb = v.Db; safeRender(true); } });
+      }
+      tb.appendChild(h('tr', { class: 'violation' + (v.Acknowledged ? ' ack' : '') }, [
+        h('td', { text: time(v.Utc) }), h('td', { text: v.Db }), h('td', { text: v.Kind }),
+        h('td', { text: (v.Detail || '') + (v.Acknowledged ? ' (' + T.acked + ')' : '') }), h('td', null, [actions])
+      ]));
+    });
+    root.appendChild(h('table', null, [
+      h('thead', null, [h('tr', null, [T.colTime, T.colDb, T.colKind, T.colDetail, ''].map((x) => h('th', { text: x })))]), tb
+    ]));
+    if (violAll.length > viol.length) root.appendChild(h('div', { class: 'muted', text: (violAll.length - viol.length) + ' ' + T.more }));
+  }
+  const actsAll = arr(d.activity).slice().sort((a, b) => String(b.Utc).localeCompare(String(a.Utc)));
+  const acts = actsAll.slice(0, MAX_ROWS);
+  root.appendChild(h('h2', { class: 'sub', text: T.activity + ' (' + actsAll.length + ')' }));
+  if (!actsAll.length) { root.appendChild(h('div', { class: 'empty', text: T.noActivity })); return; }
+  const tb = h('tbody');
+  acts.forEach((a) => {
+    const detail = [a.Detail, a.ScriptHead].filter(Boolean).join(' | ');
+    tb.appendChild(h('tr', null, [
+      h('td', { text: time(a.Utc) }), h('td', { text: a.Tool }), h('td', { text: [a.Project, a.Mdb].filter(Boolean).join('/') }),
+      h('td', { text: a.Status }), h('td', { class: 'mono', title: a.ScriptSha256 || false, text: detail })
+    ]));
+  });
+  root.appendChild(h('table', null, [
+    h('thead', null, [h('tr', null, [T.colTime, T.colTool, T.mdb, T.colStatus, T.colDetail].map((x) => h('th', { text: x })))]), tb
+  ]));
+  if (actsAll.length > acts.length) root.appendChild(h('div', { class: 'muted', text: (actsAll.length - acts.length) + ' ' + T.more }));
+}
+
+function render() {
+  const d = data || {};
+  const dbs = arr(d.databases);
+  renderHeader(data);
+  const nChanged = dbs.filter((x) => x.hasChanged).length;
+  const nViol = arr(d.violations).filter((v) => !v.Acknowledged).length;
+  $('tab-permisos').textContent = T.tabPermisos + ' (' + dbs.length + ')';
+  $('tab-cambios').textContent = T.tabCambios + ' (' + nChanged + ')';
+  $('tab-sesiones').textContent = T.tabSesiones + ' (' + Math.max(1, arr(d.sessions).length) + ')';
+  const ta = $('tab-actividad');
+  ta.textContent = T.tabActividad + ' (' + arr(d.activity).length + ')';
+  if (nViol) ta.appendChild(h('span', { class: 'alert', text: ' !' + nViol }));
+  // Only the visible tab is rebuilt; its scroll position (page and pane) is restored afterwards.
+  const pane = $('panel-' + activeTab);
+  const top = pane.scrollTop, wy = window.scrollY;
+  if (activeTab === 'permisos') renderPermisos(dbs);
+  else if (activeTab === 'cambios') renderCambios(dbs, arr(d.claims));
+  else if (activeTab === 'sesiones') renderSesiones(d);
+  else renderActividad(d);
+  pane.scrollTop = top;
+  window.scrollTo(window.scrollX, wy);
+}
+
+TABS.forEach((t) => $('tab-' + t).addEventListener('click', () => setTab(t)));
+$('msg-close').addEventListener('click', hideMsg);
+$('msg-close').title = T.close;
+$('btn-panic').addEventListener('click', () => act('/api/Guard/Panic', {}));
+$('btn-mode').addEventListener('click', () => act('/api/Guard/Mode', { writable: !(data && data.mode === 'edit') }));
+safeRender(true);
+poll();
+setInterval(poll, POLL_MS);
+})();
+</script>
+</body>
+</html>

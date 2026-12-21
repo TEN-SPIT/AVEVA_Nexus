@@ -18,12 +18,26 @@ namespace AVEVA_Nexus.Addin
         private static readonly object _lock = new object();
         private static bool _autoStarted;
 
-        // If NEXUS_PORT is set in the environment of the E3D process, the HTTP
-        // gateway starts automatically when the addin loads (no PML macro needed).
+        // Whether the Nexus Manager pipe exists (checked once, at load, without connecting or blocking).
+        // Replaceable for a host that cannot list pipes.
+        internal static Func<string, bool> PipeExists = AVEVA_Nexus.Integration.ManagerClient.PipeExists;
+
+        // The HTTP gateway starts automatically when the addin loads (no PML macro needed) if NEXUS_PORT is set in
+        // the environment of the E3D process (on that port) or if the Nexus Manager is running (on a free port).
+        // NEXUS_AUTOSTART=0 turns both off. See AutoStartPolicy and docs/manager/protocol.md.
         private static void AutoStart()
         {
-            string port = Environment.GetEnvironmentVariable("NEXUS_PORT");
-            if (string.IsNullOrEmpty(port)) return;
+            AVEVA_Nexus.Config.AutoStartPolicy.Decision decision;
+            try
+            {
+                decision = AVEVA_Nexus.Config.AutoStartPolicy.Decide(Environment.GetEnvironmentVariable, PipeExists);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("AVEVA_Nexux_Addin autostart check failed: " + ex.Message);
+                return;
+            }
+            if (!decision.Start) return;
 
             lock (_lock)
             {
@@ -33,7 +47,9 @@ namespace AVEVA_Nexus.Addin
 
             try
             {
-                SimpleHttpServer.Prefix = "http://+:" + port + "/";
+                Console.WriteLine("AVEVA_Nexux_Addin autostart (" + decision.Reason + ")");
+                // null: no prefix chosen, the listener picks a free loopback port.
+                if (decision.Prefix != null) SimpleHttpServer.Prefix = decision.Prefix;
                 new AVEVA_Nexus.Config.HostConfig().Start();
             }
             catch (Exception ex)
@@ -57,6 +73,8 @@ namespace AVEVA_Nexus.Addin
         public void Stop()
         {
             Console.WriteLine("AVEVA_Nexux_Addin Stopped");
+            // The add-in unloads: tell the Nexus Manager (bye). Never throws.
+            AVEVA_Nexus.Integration.ManagerClient.StopCurrent();
         }
     }
 }

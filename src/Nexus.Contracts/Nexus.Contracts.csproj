@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Messages of the add-in <-> Nexus Manager pipe protocol (docs/manager/protocol.md). No dependencies, C# 7.3:
+       the add-in (.NET Framework 4.8, built with csc) compiles these files as source; the Manager references this
+       project. The wire format is camelCase JSON, one object per line: serialize with a camelCase naming policy. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <Nullable>disable</Nullable>
+    <RootNamespace>Nexus.Contracts</RootNamespace>
+  </PropertyGroup>
+</Project>

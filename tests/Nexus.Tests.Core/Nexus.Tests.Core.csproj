@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Linux/.NET 10 harness for the AVEVA-free unit tests (CI job csharp-unit-linux). It compiles the same sources as
+    scripts/run-tests.ps1 (every add-in file except the ones that need Aveva.*, plus src/Nexus.Contracts and
+    tests/Nexus.Tests/*.cs) into one exe. Keep the exclusion lists in step with run-tests.ps1.
+      dotnet run (project tests/Nexus.Tests.Core), with NEXUS_PANEL_HTML set to AVEVA_Nexus/AVEVA_Nexus/Panel/panel.html
+    Excluded on this side only: tests/Nexus.Tests/WorkServiceTests.cs (System.Runtime.Remoting is .NET Framework only).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <!-- Obsolete-API (WebRequest, ...) and Windows-only-API warnings: the sources target .NET Framework 4.8. -->
+    <NoWarn>$(NoWarn);CS0618;SYSLIB0014;CA1416</NoWarn>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AssemblyName>Nexus.Tests</AssemblyName>
+    <RootNamespace>Nexus.Tests</RootNamespace>
+  </PropertyGroup>
+  <PropertyGroup>
+    <AddinSrc>$(MSBuildThisFileDirectory)../../AVEVA_Nexus/AVEVA_Nexus/</AddinSrc>
+    <TestSrc>$(MSBuildThisFileDirectory)../Nexus.Tests/</TestSrc>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(AddinSrc)**/*.cs"
+             Exclude="$(AddinSrc)Addin/**;$(AddinSrc)Config/HostConfig.cs;$(AddinSrc)Integration/AvevaProvider.cs;$(AddinSrc)Properties/AssemblyInfo.cs;$(AddinSrc)obj/**;$(AddinSrc)bin/**" />
+    <Compile Include="$(MSBuildThisFileDirectory)../../src/Nexus.Contracts/**/*.cs"
+             Exclude="$(MSBuildThisFileDirectory)../../src/Nexus.Contracts/obj/**;$(MSBuildThisFileDirectory)../../src/Nexus.Contracts/bin/**" />
+    <Compile Include="$(TestSrc)*.cs" Exclude="$(TestSrc)WorkServiceTests.cs" />
+    <Compile Include="CodePages.cs" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.1" />
+  </ItemGroup>
+</Project>

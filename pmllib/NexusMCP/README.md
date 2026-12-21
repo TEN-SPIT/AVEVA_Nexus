@@ -39,13 +39,18 @@ Cualquiera de estas tres formas:
   - Con Nexus en marcha, el cambio se aplica **en el momento**.
   - Con Nexus parado, se aplica al pulsar *Iniciar*.
   - Antes de pasar a **Edición** se pide confirmación: Claude podrá modificar el modelo, pero solo en las
-    bases de datos autorizadas en el MCP (`write_dbs` de `projects.json`), y solo guardará con su herramienta
-    `save_work`. Esa herramienta guarda **también tus cambios pendientes** en esa base.
+    bases de datos que tú abras para escritura en el panel web de Nexus (botón *Panel*; por defecto todas están
+    bloqueadas), y solo guardará con su herramienta `save_work`, que Nexus solo acepta para una base abierta para
+    escritura. Esa herramienta guarda **también tus cambios pendientes** en esa base.
   - Si dices que no, el panel vuelve a Lectura.
 - **Iniciar:** arranca Nexus en esta sesión con el modo elegido. Es `!!nexusstart(TRUE|FALSE)`. Si Nexus ya
   estaba en marcha, por ejemplo arrancado por la macro del lanzador, solo aplica el modo.
 - **Parar:** para Nexus. Claude pierde el acceso y la sesión vuelve a solo lectura. Es `!!nexusstop()`. No
   guarda ni libera claims: si Claude ha modificado el modelo, pídele antes que haga `save_work`.
+- **Panel:** abre en el navegador el panel web de Nexus (permisos de escritura por base de datos, cambios sin
+  guardar, sesiones y actividad). Solo está activo con Nexus en marcha. Es `HostConfig.OpenPanel()`: crea un
+  enlace de un solo uso, válido 60 s, que el servidor cambia por una cookie de sesión; al parar Nexus los
+  permisos concedidos se borran. Necesita la DLL nueva.
 - **Actualizar:** vuelve a leer el estado. El panel también se actualiza solo después de cada acción. El
   mensaje del último resultado, o del último error, sale en la línea de debajo del modo.
 

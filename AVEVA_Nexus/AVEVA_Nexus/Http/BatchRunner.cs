@@ -39,6 +39,11 @@ namespace AVEVA_Nexus.Http
                 {
                     throw new NexusException("requests[" + i + "]: nested Batch is not allowed", 400);
                 }
+                if (sub != null && IsPanelOnlyPath(sub.Path))
+                {
+                    throw new NexusException(
+                        "requests[" + i + "]: the Guard, Monitor and Work modules are not allowed in a batch", 400);
+                }
             }
             CheckBudget(request.Requests);
 
@@ -143,6 +148,17 @@ namespace AVEVA_Nexus.Http
             if (string.IsNullOrWhiteSpace(path)) return false;
             string[] segments = SplitPath(path).Trim('/').Split('/');
             return segments.Length >= 2 && segments[1].Equals("Batch", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Sub-requests are routed without the panel session, so the panel modules (and the commit gate) stay out of batches.
+        static bool IsPanelOnlyPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            string[] segments = SplitPath(path).Trim('/').Split('/');
+            if (segments.Length < 2) return false;
+            return segments[1].Equals("Guard", StringComparison.OrdinalIgnoreCase)
+                || segments[1].Equals("Monitor", StringComparison.OrdinalIgnoreCase)
+                || segments[1].Equals("Work", StringComparison.OrdinalIgnoreCase);
         }
 
         static string SplitPath(string path)

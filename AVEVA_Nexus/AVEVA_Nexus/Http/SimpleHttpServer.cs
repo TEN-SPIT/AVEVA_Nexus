@@ -17,11 +17,33 @@ namespace AVEVA_Nexus.Http
         private HttpListener _listener;
         private CancellationTokenSource _cts;
 
-        public static string Prefix = "http://localhost:5000/";
+        public const string DefaultPrefix = "http://localhost:5000/";
+
+        static string _prefix = DefaultPrefix;
+        static bool _prefixIsExplicit;
+
+        // Address the gateway listens on (or will listen on at the next Start). Setting it (SetPrefix from PML, the
+        // NEXUS_PORT autostart) makes it explicit: Start binds exactly that. Left unset, Start picks a free loopback
+        // port when NEXUS_PORT is not set either (see PortSelection) and Prefix then reports the address chosen.
+        public static string Prefix
+        {
+            get { return Volatile.Read(ref _prefix); }
+            set
+            {
+                Volatile.Write(ref _prefix, value);
+                _prefixIsExplicit = true;
+            }
+        }
+
+        public static bool PrefixIsExplicit { get { return _prefixIsExplicit; } }
 
         // Shared secret expected in the X-Nexus-Token header (env NEXUS_TOKEN).
         private static string Token =>
             Environment.GetEnvironmentVariable("NEXUS_TOKEN");
+
+        // Authentication of the local panel (nonce -> cookie). A new process starts a new instance, which
+        // invalidates every cookie issued before.
+        public static readonly PanelAuth Panel = new PanelAuth();
 
         // Requests processed at once (they queue on AvevaGate anyway); above it the answer is 429.
         public const int MaxInFlight = 16;
@@ -46,17 +68,28 @@ namespace AVEVA_Nexus.Http
                 return;
             }
 
-            // Exact loopback host: "+", "*" or a lookalike such as localhost.example.com is not local.
-            bool localOnly = RequestGuards.IsLocalPrefix(Prefix);
+            HttpListener listener;
+            if (PortSelection.ShouldPickFreePort(_prefixIsExplicit, Environment.GetEnvironmentVariable("NEXUS_PORT")))
+            {
+                // Nobody chose an address: a free loopback port (several E3D sessions no longer fight over 5000).
+                string chosen;
+                listener = PortSelection.StartOnFreePort(
+                    PortSelection.PickFreeLoopbackPort, StartListener, PortSelection.MaxAttempts, out chosen);
+                Volatile.Write(ref _prefix, chosen);   // reported by Prefix, still not explicit
+            }
+            else
+            {
+                // Exact loopback host: "+", "*" or a lookalike such as localhost.example.com is not local.
+                bool localOnly = RequestGuards.IsLocalPrefix(Prefix);
 
-            if (!localOnly && string.IsNullOrEmpty(Token))
-                throw new InvalidOperationException(
-                    "NEXUS_TOKEN must be set when listening on non-local prefixes.");
+                if (!localOnly && string.IsNullOrEmpty(Token))
+                    throw new InvalidOperationException(
+                        "NEXUS_TOKEN must be set when listening on non-local prefixes.");
+
+                listener = StartListener(Prefix);   // throws if the port is taken; the fields below are only set on success
+            }
 
             var cts = new CancellationTokenSource();
-            var listener = new HttpListener();
-            listener.Prefixes.Add(Prefix);
-            listener.Start();   // throws if the port is taken; the fields below are only set on success
 
             _cts = cts;
             _listener = listener;
@@ -66,6 +99,22 @@ namespace AVEVA_Nexus.Http
             Task.Run(() => ListenLoop(listener, cts));
 
             Console.WriteLine( "HTTP Server Started : " + Prefix);
+        }
+
+        static HttpListener StartListener(string prefix)
+        {
+            var listener = new HttpListener();
+            try
+            {
+                listener.Prefixes.Add(prefix);
+                listener.Start();
+                return listener;
+            }
+            catch
+            {
+                try { listener.Close(); } catch { }
+                throw;
+            }
         }
 
         public void Stop()
@@ -113,10 +162,14 @@ namespace AVEVA_Nexus.Http
                 Trace.Line("HTTP REQUEST RECEIVED");
                 Trace.Line("========================================");
 
-                Trace.Line($"RawUrl       : {context.Request.RawUrl}");
+                string tracedUrl = PanelPage.RedactForTrace(context.Request.RawUrl);
+                Trace.Line($"RawUrl       : {tracedUrl}");
                 Trace.Line($"AbsolutePath : {context.Request.Url.AbsolutePath}");
                 Trace.Line($"HttpMethod   : {context.Request.HttpMethod}");
-                Trace.Line($"Url          : {context.Request.Url}");
+                string tracedFullUrl = tracedUrl == context.Request.RawUrl
+                    ? context.Request.Url.ToString()
+                    : context.Request.Url.GetLeftPart(UriPartial.Path) + "?<redacted>";
+                Trace.Line($"Url          : {tracedFullUrl}");
 
                 string path =
                     context.Request.Url.AbsolutePath;
@@ -125,7 +178,13 @@ namespace AVEVA_Nexus.Http
                 // X-Nexus-Token header) talk to the gateway, but only when a token protects it. Without a
                 // token, a request that declares a browser Origin is refused (see CorsPolicy).
                 string token = Token;
-                if (!CorsPolicy.IsOriginAllowed(token, context.Request.Headers["Origin"]))
+                string origin = context.Request.Headers["Origin"];
+                string host = context.Request.Headers["Host"];
+                int port = RequestGuards.PortOfPrefix(Prefix);
+                string cookie = PanelAuth.CookieFromHeader(context.Request.Headers["Cookie"]);
+                bool validCookie = Panel.IsValidCookie(cookie);
+                if (!CorsPolicy.IsOriginAllowed(token, origin)
+                    && !CorsPolicy.IsSameOriginPanelRequest(origin, host, path, port, validCookie))
                 {
                     await WriteResponse(context, 403, new ApiResponse
                     {
@@ -149,9 +208,51 @@ namespace AVEVA_Nexus.Http
                     return;
                 }
 
+                // Panel routes (/panel, /api/Guard/*, /api/Monitor/*, and /api/Work/Save with a cookie): Host check,
+                // nonce redemption and cookie check, all decided by PanelPolicy.
+                string nonce = RequestGuards.ParseQuery(context.Request.RawUrl)["nonce"];
+                var decision = PanelPolicy.Decide(context.Request.HttpMethod, path, host, port,
+                    !string.IsNullOrEmpty(nonce), validCookie, origin, context.Request.Headers["Sec-Fetch-Site"]);
+                if (decision == PanelDecision.NotFound)
+                {
+                    await WriteResponse(context, 404, new ApiResponse { Success = false, Error = "Not found" });
+                    return;
+                }
+                if (decision == PanelDecision.Forbidden)
+                {
+                    await WriteResponse(context, 403, new ApiResponse { Success = false, Error = "Forbidden" });
+                    return;
+                }
+                if (decision == PanelDecision.Unauthorized)
+                {
+                    await WriteResponse(context, 401, new ApiResponse { Success = false, Error = "Unauthorized" });
+                    return;
+                }
+                if (decision == PanelDecision.RedeemNonce)
+                {
+                    string session = Panel.RedeemNonce(nonce, DateTime.UtcNow);
+                    if (session == null)
+                    {
+                        await WriteResponse(context, 401, new ApiResponse { Success = false, Error = "Unauthorized" });
+                        return;
+                    }
+                    context.Response.StatusCode = 302;
+                    context.Response.RedirectLocation = "/panel";
+                    context.Response.Headers.Add("Set-Cookie", PanelAuth.SetCookieHeader(session));
+                    context.Response.Close();
+                    return;
+                }
+                bool panelSession = decision == PanelDecision.Allowed;
+                if (panelSession && PanelPolicy.IsPanelPage(path))
+                {
+                    await WritePanelPage(context);
+                    return;
+                }
+
                 bool isHealth = path.TrimEnd('/').Equals("/api/Health", StringComparison.OrdinalIgnoreCase);
 
-                if (!isHealth && !string.IsNullOrEmpty(token)
+                bool skipToken = panelSession && PanelPolicy.SkipsToken(path);
+                if (!isHealth && !skipToken && !string.IsNullOrEmpty(token)
                     && !RequestGuards.TokenMatches(token, context.Request.Headers["X-Nexus-Token"]))
                 {
                     await WriteResponse(context, 401, new ApiResponse
@@ -180,7 +281,7 @@ namespace AVEVA_Nexus.Http
                 }
                 try
                 {
-                    await Dispatch(context, path);
+                    await Dispatch(context, path, panelSession);
                 }
                 finally
                 {
@@ -215,7 +316,7 @@ namespace AVEVA_Nexus.Http
             }
         }
 
-        private async Task Dispatch(HttpListenerContext context, string path)
+        private async Task Dispatch(HttpListenerContext context, string path, bool panelSession)
         {
             NexusLogger.Info(
                 $"{context.Request.HttpMethod} {path}");
@@ -230,6 +331,7 @@ namespace AVEVA_Nexus.Http
                 Path = context.Request.Url.AbsolutePath,
                 Query = RequestGuards.ParseQuery(context.Request.RawUrl),
                 Body = body,
+                PanelSession = panelSession,
             };
 
             var result = router.Route(routeContext);
@@ -268,6 +370,17 @@ namespace AVEVA_Nexus.Http
                     0,
                     buffer.Length);
 
+            context.Response.Close();
+        }
+
+        private async Task WritePanelPage(HttpListenerContext context)
+        {
+            byte[] buffer = PanelPage.Bytes();
+            context.Response.StatusCode = 200;
+            context.Response.ContentType = "text/html; charset=utf-8";
+            foreach (string[] h in PanelPage.Headers) context.Response.Headers[h[0]] = h[1];
+            context.Response.ContentLength64 = buffer.Length;
+            await context.Response.OutputStream.WriteAsync(buffer, 0, buffer.Length);
             context.Response.Close();
         }
 

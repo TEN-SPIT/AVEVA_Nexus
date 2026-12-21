@@ -46,6 +46,23 @@ namespace AVEVA_Nexus.Validation
                 || host == "::1";
         }
 
+        // True only for "localhost:<port>" or "127.0.0.1:<port>" (case-insensitive host): defeats DNS rebinding
+        // and lookalike hosts such as localhost.evil.com.
+        public static bool IsLocalHostHeader(string host, int port)
+        {
+            if (string.IsNullOrEmpty(host)) return false;
+            string suffix = ":" + port;
+            if (!host.EndsWith(suffix, StringComparison.Ordinal)) return false;
+            string name = host.Substring(0, host.Length - suffix.Length);
+            return name.Equals("localhost", StringComparison.OrdinalIgnoreCase) || name == "127.0.0.1";
+        }
+
+        // Port of an HttpListener prefix such as "http://localhost:5001/" (the scheme's default when absent).
+        public static int PortOfPrefix(string prefix)
+        {
+            return new Uri(prefix.Replace("+", "localhost").Replace("*", "localhost")).Port;
+        }
+
         // Constant-time comparison (does not stop at the first differing character).
         public static bool TokenMatches(string expected, string given)
         {

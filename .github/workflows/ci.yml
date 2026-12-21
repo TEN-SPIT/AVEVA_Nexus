@@ -53,6 +53,31 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-tests.ps1
 
+  csharp-unit-linux:
+    name: C# unit tests (AVEVA-free subset, .NET 10 on Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Run tests
+        # Program.Main exits 1 when any check failed, so dotnet run fails the step.
+        env:
+          NEXUS_PANEL_HTML: ${{ github.workspace }}/AVEVA_Nexus/AVEVA_Nexus/Panel/panel.html
+        run: dotnet run --project tests/Nexus.Tests.Core -- --junit "$RUNNER_TEMP/test-results.xml"
+
+  manager:
+    name: Nexus Manager tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Tests
+        run: dotnet test manager
+
   scan:
     name: Sensitive-data scan
     runs-on: ubuntu-latest

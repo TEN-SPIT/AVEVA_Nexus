@@ -7,5 +7,7 @@ namespace AVEVA_Nexus.Models
     {
         public string Script { get; set; }
         public List<string> Return { get; set; }
+        // Capture what E3D prints during the script into RunResult.Log.
+        public bool Log { get; set; }
     }
 }

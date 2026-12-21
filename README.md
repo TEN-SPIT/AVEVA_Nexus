@@ -41,6 +41,30 @@ All communication should occur through a stable HTTP interface.
 
 ---
 
+# Write guard and control panel
+
+Nexus enforces all write rules itself, for every client: a script scan, per-database permissions (`BLOCKED`,
+`VALUE_ONLY`, `WRITE`, valid for the current E3D session only), a commit gate (`POST /api/Work/Save`), the PML
+sandbox (`/api/Sandbox/*`) and an audit log. Permissions are granted by the person in a local web panel (`/panel`, opened
+with the **Panel** button of the E3D form), never by the API client. The Python MCP server holds no rules; it forwards.
+Details, routes and the limits of the security model: [docs/guard-and-panel.md](docs/guard-and-panel.md). Not yet
+verified in a live E3D: see the Status section there.
+
+# Nexus Manager registration
+
+Every add-in registers its session with the Nexus Manager (one local process per Windows user) over the named pipe
+`nexus-manager` (`NEXUS_MANAGER_PIPE` overrides it): `register` when the HTTP listener starts, a `heartbeat` every
+5 s, `update` when the module, MDB or read-only mode change, `bye` on `Stop`. With no Manager running nothing changes:
+the add-in serves HTTP as before and retries the pipe every 10 s in the background. Protocol:
+[docs/manager/protocol.md](docs/manager/protocol.md); shared message classes: `src/Nexus.Contracts`.
+
+- Port: `SetPrefix(...)` and `NEXUS_PORT` work as before. With neither, `Start` binds a free loopback port
+  (`http://localhost:<port>/`, `Prefix()` reports it) instead of 5000.
+- Autostart on load: when `NEXUS_PORT` is set (as before) or when the Manager pipe exists; `NEXUS_AUTOSTART=0` turns
+  both off.
+- The register message carries `NEXUS_LAUNCH_ID` and `NEXUS_TOKEN` of the E3D process, so the Manager can match a
+  launch and call the add-in. Nothing on the pipe can make a session writable.
+
 # Architecture
 
 ## Request Flow
@@ -206,7 +230,7 @@ Failure Response (HTTP 400; PML errors used to be reported as `success: true`)
 }
 ```
 
-`Execute` is blocked (HTTP 403) while Nexus is in read-only mode, which is the default; see [Environment variables](#environment-variables).
+`Execute` is blocked (HTTP 403) while Nexus is in read-only mode, which is the default; see [Environment variables](#environment-variables). In writable mode it goes through the same guard as `Run` (script scan, database permissions granted in the panel): see [docs/guard-and-panel.md](docs/guard-and-panel.md).
 
 ---
 
@@ -379,7 +403,7 @@ path.
 ```
 
 `Values` are typed: text, number, boolean or a list (arrays); `null` for a variable that is not defined.
-Blocked (403) in read-only mode.
+Blocked (403) in read-only mode. In writable mode the script is scanned and every element it names is checked against the per-database permissions the person granted in the panel; a refusal is 403 with the reason, a write to a database that was not open for writing is a violation (409, Nexus goes read-only). See [docs/guard-and-panel.md](docs/guard-and-panel.md).
 
 ### Query elements
 
@@ -508,7 +532,7 @@ GET /api/Element/AttributeList?type=PIPE
 GET /api/Session/Info
 ```
 
-`Data`: `Project`, `Mdb`, `User`, `Module`, `E3dVersion`, `ReadOnly`. Fields E3D cannot report are `null`.
+`Data`: `Project`, `Mdb`, `User`, `Module`, `E3dVersion`, `ReadOnly`, `GuardLocked` (read-only because of the guard while the session may still hold claims). Fields E3D cannot report are `null`.
 
 ---
 
@@ -577,13 +601,13 @@ Exception
 ### Unauthorized
 
 ```text
-401 Unauthorized        missing or wrong X-Nexus-Token (when NEXUS_TOKEN is set)
+401 Unauthorized        missing or wrong X-Nexus-Token (when NEXUS_TOKEN is set); Guard/Monitor routes without a panel session
 ```
 
 ### Forbidden
 
 ```text
-403 Forbidden           PML execution while Nexus is in read-only mode
+403 Forbidden           PML execution while Nexus is in read-only mode, or refused by the guard; panel routes with a wrong Host/Origin
 ```
 
 ### Resource Not Found
@@ -663,6 +687,8 @@ Read from the environment of the E3D process.
 | `NEXUS_TOKEN` | If set, every request except `GET /api/Health` must send it in the `X-Nexus-Token` header, and browser clients are allowed (CORS `*`). Required when the listener is not on `localhost`. If **not** set, any request that carries an `Origin` header (a web page in a browser) is refused with 403 and no CORS headers are sent, so other web pages cannot read the model through your browser. The token travels in clear over plain HTTP. |
 | `NEXUS_UI_DISPATCH` | Where E3D work runs. Unset/`auto` (default) and `1`: on E3D's interface thread when `HostConfig.Start()` is called from a thread with a real message-loop `SynchronizationContext` (graphical session); otherwise (headless/TTY: no context, or the base one) directly on the request thread under the lock. `0`: always direct. `HostConfig.DispatchMode()` reports the result (`ui-thread` / `direct`). |
 | `NEXUS_DEBUG` | `1` writes a per-request trace to the console. Lines are queued and written by a background thread (dropped if the queue fills), so a frozen console (QuickEdit "Select" mode) never blocks a request. |
+| `NEXUS_PML_SANDBOX` | Folder of the PML sandbox (`/api/Sandbox/*`); default `C:\Temp\PMLRepos\_mcp_sandbox`. |
+| `NEXUS_AUDIT_LOG` | JSONL audit trail written by Nexus; default `%LOCALAPPDATA%\NexusMCP\audit.jsonl`. |
 | `NEXUS_PORT` | If set, the addin starts the HTTP server by itself on `http://+:<port>/` when it loads (no macro needed). Not covered by the tests yet; the supported way to start a session is still the launcher/macro. |
 
 All calls into E3D are serialised through one lock: simultaneous requests used to crash the E3D session.
@@ -683,6 +709,8 @@ Windows, PowerShell, E3D 3.1 installed (its DLLs are used as references) and Vis
 ```powershell
 scripts\build.ps1                    # -> out\AVEVA_Nexux_Addin.dll
 scripts\run-tests.ps1                # unit tests, no E3D needed
+dotnet run --project tests/Nexus.Tests.Core   # the same unit tests on .NET 10 (Linux too; CI job csharp-unit-linux);
+                                              # set NEXUS_PANEL_HTML to AVEVA_Nexus/AVEVA_Nexus/Panel/panel.html
 scripts\install-runtime.ps1 -Runtime <runtime folder> [-Force]   # create/update a runtime from launcher\ (keeps config\projects.json)
 scripts\deploy-local.ps1 -Runtime <runtime folder>             # build into versions\<version> and point current.txt at it
 scripts\deploy-local.ps1 -Runtime <runtime folder> -Restart -Project <code> [-Writable]   # ... and restart the TTY session

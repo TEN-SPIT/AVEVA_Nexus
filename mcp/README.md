@@ -58,11 +58,11 @@ claude mcp add nexus --scope user -- <path-to>\uv.exe run --directory <repo>\mcp
 | `resolve_names` | Names -> dbref and type (on an older Nexus it uses PML, so it needs a writable session) |
 | `element_tree` | A whole subtree in one call (depth, type filter, limit); falls back to repeated Children |
 | `describe_element` | Name, type, owner, common attributes valid for the type and a children count by type |
-| `pml_eval` | Evaluate PML expressions and get their values (writable session only; through the write guard) |
-| `call_pml_function` | Call a sandbox/PMLLIB function with safely quoted arguments (writable session only; through the write guard) |
+| `pml_eval` | Evaluate PML expressions and get their values (writable session only; Nexus applies its rules) |
+| `call_pml_function` | Call a sandbox/PMLLIB function with safely quoted arguments (writable session only; Nexus applies its rules) |
 | `run_pml` | Run PML and read variables back, **with the real E3D messages** in `Log` |
 | `save_pml` / `delete_pml` / `list_pml` | Keep test functions/objects in a sandbox folder E3D loads from |
-| `save_work` | The only way to commit: `SAVEWORK` of ONE allowed database, then `UNCLAIM ALL` |
+| `save_work` | The only way to commit: Nexus saves ONE database it allows and releases the claims |
 | `e3d_projects` | Projects this machine can start (never shows credentials) |
 | `start_e3d` / `stop_e3d` | Start (with a login dialog) or stop the local headless session; stopping is refused while elements are still claimed |
 
@@ -80,11 +80,11 @@ Read-only context a client can attach without a tool call.
 | `nexus://projects` | Same as `e3d_projects` (names, ports, modes; never credentials) |
 | `nexus://attributes/{type}` | Valid attributes of an element type (template; cached per process; `EQUI` maps to `EQUIPMENT`) |
 | `nexus://guide/pml` | Short PML cheat-sheet for `run_pml` (items not verified against E3D are marked) |
-| `nexus://guide/safety` | Write rules: read-only default, `write_dbs`, `save_work`, refused constructs |
+| `nexus://guide/safety` | Write rules: they live in Nexus and are granted in its panel; `save_work` |
 
 ## Prompts
 User-invocable templates: `explore_site(site)`, `test_pml_function(name)`, `safe_edit(task)`
-(plan, `run_pml` in allowed databases, verify, ask before `save_work`) and `audit_zone(zone)`
+(plan, `run_pml`, verify, ask before `save_work`) and `audit_zone(zone)`
 (generic read-only audit).
 
 ## Structured output and naming
@@ -94,7 +94,7 @@ PascalCase (`Total`, `Rows`, `Items`); fields added by this server are lowercase
 (`next_offset`, and the existing `describe_element` keys). Existing keys were not renamed.
 
 ### Testing PML without a person in the loop
-`run_pml` wraps every script with E3D's `ALPHA LOG /<file>` and returns the file as `Log`. It holds the
+`run_pml` asks Nexus to capture what E3D prints (`log: true`) and returns it as `Log`. It holds the
 output of `$P` and the real error text with its code and position, e.g.
 
 ```
@@ -147,61 +147,54 @@ is then flagged `truncated`. An attribute a type does not have skips that check 
 | `NEXUS_TOKEN` | empty | Sent as `X-Nexus-Token` (needed when Nexus is not on localhost) |
 | `NEXUS_LOCAL_DIR` | `AVEVA_Nexus_local` next to the repository clone | Folder with the start/stop scripts and `config\projects.json` |
 | `NEXUS_WRITABLE_PROJECTS` | empty | Comma-separated project keys for which `start_e3d(writable=true)` is allowed |
-| `NEXUS_PML_SANDBOX` | `C:\Temp\PMLRepos\_mcp_sandbox` | Where `save_pml` writes |
+| `NEXUS_PML_SANDBOX` | `C:\Temp\PMLRepos\_mcp_sandbox` | Read by Nexus (set it where E3D runs): where `save_pml` writes |
 | `NEXUS_AUDIT_RULES` | empty | Extra audit rule pack: a JSON file or a folder of them |
 | `NEXUS_AUDIT_LOG` | `%LOCALAPPDATA%\NexusMCP\audit.jsonl` | Append-only audit trail (see Security model) |
 
 ## Security model
-- Nexus starts **read-only** and blocks `PML/Execute` and `PML/Run`. Writing needs `writable=true`
-  **and** the project listed in `NEXUS_WRITABLE_PROJECTS`; use a test MDB, never production.
-- **Write guard** (`write_guard.py`). Which databases may be written is configured per MDB in
-  `projects.json` as `write_dbs` (glob patterns on database names, e.g. `*/DESI/DEMO-MCP-TEST`); with
-  no list nothing can be written. The barrier is how things are *saved*: `SAVEWORK` is refused inside
-  `run_pml` (and inside code saved with `save_pml`), and `save_work(db)` only runs `SAVEWORK <db>` for
-  an allowed database. On E3D 3.1 `SAVEWORK <db>` saves only that database, so changes made in any
-  other database stay unsaved and vanish when the session stops. On top of that, a script that names
-  an element (`=123/45` or `/NAME`) in a database that is not allowed is refused before it runs, and
-  if the current element is left in such a database it is moved back to WORLD. The last two are
-  best-effort (they cannot see through variables or computed names); the commit gate is the barrier.
+- Nexus starts **read-only** and blocks `PML/Execute` and `PML/Run`. Writing is decided by the person
+  in the Nexus panel of a graphical session (writable switch plus Write per database); use a test MDB,
+  never production. A headless session (`start_e3d`) has no panel, so no database can be granted Write
+  there: headless editing is not available until the headless mode is redesigned (`writable=true` and
+  `NEXUS_WRITABLE_PROJECTS` only affect how that session is launched). The guard detects and locks, it
+  does not undo: a write outside the granted databases switches Nexus to read-only and stays in the
+  session until the person discards it in the panel.
+- **Permissions (Nexus, not the MCP).** (Full description, routes and limits: [../docs/guard-and-panel.md](../docs/guard-and-panel.md).) All rules live in Nexus. The person grants what a session may
+  write, per database, in the Nexus panel; the MCP has no database lists and no guard of its own.
+  `run_pml`, `pml_eval`, `call_pml_function`, `save_work`, `save_pml`, `delete_pml` and `list_pml`
+  forward to `/api/PML/Run`, `/api/Work/Save` and `/api/Sandbox/*`, and a refusal from Nexus is shown
+  to the model unchanged. Nexus scans scripts, checks the databases they touch and decides what
+  `save_work` may commit.
 - **Claims.** In a `MULTIWRITE` database whatever a session creates or edits stays claimed by it, and
-  `SAVEWORK` does not release it. `save_work` therefore runs `UNCLAIM ALL` right after saving (E3D only
-  releases saved elements), and `stop_e3d` refuses to kill a session that still holds claims, because
+  `SAVEWORK` does not release it. Nexus therefore releases ALL the session's claims right after a save
+  (`ReleaseAll`; the answer always says `claimsReleased: true`). `save_work(db)` commits every unsaved
+  edit in that database, the person's own manual edits included, and the release also covers the
+  person's claimed elements, and `stop_e3d` refuses to kill a session that still holds claims, because
   that leaves orphan claims nobody else can edit until an administrator releases them. `force=true`
   overrides it.
-- **What the pre-run scan refuses in a writable run** (best effort, a static text scan that cannot see
-  through values computed at run time; the commit gate above is the real barrier): `SAVEWORK` and any
-  abbreviation (`sav...`) where a statement can start (line start, after `;`, `then`, `else`, `handle
-  any`, a `$x` prefix); `$M` macros; `$!x` / `$!!x` used as a command; file I/O (`object FILE`,
-  `.open(`/`.writefile(`...); `ALPHA LOG` (the server owns the log). Words inside strings and comments,
-  names (`/SAVER-01`) and attributes (`:SAVINGS`) are not flagged. The same scan covers `run_pml`,
-  `pml_eval`, `call_pml_function` and the content of `save_pml`.
-- **Fail closed.** A script that refers to more than 60 distinct elements is refused (split it). If the
-  E3D log cannot be read (Nexus on another machine, a temp path with spaces, empty log) a writable
-  script that names elements is refused because their databases cannot be checked. `stop_e3d` also
-  refuses when the claim list cannot be read (unknown is not "none"), unless `force=true`; it checks
-  the claims of the project being stopped (its own port).
+- **Fail closed.** `stop_e3d` refuses when the claim list cannot be read (unknown is not "none"),
+  unless `force=true`; it checks the claims of the project being stopped (its own port).
 - **Connection errors.** A dropped connection (E3D restarted) gives "Connection to Nexus lost". Reads
   (GET and read-only POST routes, `Batch` of reads) are retried once; PML routes never are.
-- **Audit log.** Every write-capable call (`run_pml`/`pml_eval`/`call_pml_function` in a writable
-  session, `save_work`, `save_pml`, `delete_pml`, `start_e3d`, `stop_e3d`) appends one JSON line to
+- **Audit log.** `start_e3d` and `stop_e3d` append one JSON line to
   `NEXUS_AUDIT_LOG`: UTC time, tool, project, MDB, sha256 and first 200 characters of the script, and
   the outcome. No passwords or tokens are ever recorded. Python logging goes to stderr.
 - **Tool annotations.** Every tool declares MCP annotations (read-only for reads; destructive for
   `save_work`, `stop_e3d`, `delete_pml`, `run_pml`, `pml_eval`, `call_pml_function`). They are hints
-  for the client; the guard enforces. `start_e3d` is asynchronous and reports progress while waiting.
+  for the client; Nexus enforces. `start_e3d` is asynchronous and reports progress while waiting.
 - **Credentials are never stored.** `projects.json` holds no password. `start_e3d` opens a Windows
   credential dialog; the password goes from the dialog to E3D through environment variables and never
   through a tool argument, so the model does not see it. A project can set `"auth": "windows"` to log
   in without a password through Active Directory (supported by AVEVA per project; **untested** with
   E3D 3.1 TTY). The password still appears briefly on `mon.exe`'s command line during launch, so
   names and passwords with spaces or `& | < > ^ % "` are refused.
-- `save_pml` only accepts files named `mcp...` that define a single `mcp...` function/object/form, so
+- `save_pml` (checked by Nexus) only accepts files named `mcp...` that define a single `mcp...` function/object/form, so
   test code can never shadow a real tool in the shared PMLLIB.
-- The MCP server is not the security boundary: Nexus's read-only mode is.
+- The MCP server is not the security boundary: Nexus is. The guard's calls into E3D are not yet verified in a live E3D 3.1 (see the Status section of that document).
 
 ## `projects.json` (in `NEXUS_LOCAL_DIR\config`)
 One entry per project key: `project`, `mdb`, `module`, `module3d`, `product`, `mon`, `init`, `port`,
-`user` (suggested login name), `auth` (`password` or `windows`) and `write_dbs` (see above). Entries that
+`user` (suggested login name), `auth` (`password` or `windows`). Entries that
 share a port can only run one at a time.
 
 ## Tests

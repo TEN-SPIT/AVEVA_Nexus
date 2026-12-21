@@ -79,7 +79,8 @@ def test_guides_content():
     pml = read("nexus://guide/pml")
     assert "!!x" in pml and "REHASH ALL" in pml and "Q CLAIMLIST" in pml
     safety = read("nexus://guide/safety")
-    assert "write_dbs" in safety and "save_work" in safety
+    assert "Nexus" in safety and "panel" in safety and "save_work" in safety
+    assert "write_dbs" not in safety and "read_dbs" not in safety
 
 
 def test_prompts_render():

@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Nexus.Manager.Tests/Nexus.Manager.Tests.csproj" />
+  <Project Path="Nexus.Manager/Nexus.Manager.csproj" />
+</Solution>

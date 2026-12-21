@@ -8,8 +8,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 import nexus_client
 import ops
+import pml_dev
 import server
-import write_guard
 from nexus_client import NexusError
 
 ROUTE_MISSING = NexusError("Nexus 404: Route Not Found. Module 'X' not supported.", 404, True)
@@ -92,7 +92,7 @@ def test_resolve_fallback_uses_pml_lookups(nexus, monkeypatch):
         return {"Ok": False, "Errors": ["Undefined name"], "Values": {},
                 "Log": "MK0\n\nRef =1/2\n\nType SITE\nMK1"}
 
-    monkeypatch.setattr(write_guard.pml_dev, "run_with_log", run)
+    monkeypatch.setattr(pml_dev, "run_with_log", run)
     assert server.resolve_names(["/A", "/B"]) == [{"Name": "/A", "Dbref": "=1/2", "Type": "SITE"}, None]
     assert "Q REF OF /A" in seen[0]
 
@@ -101,7 +101,7 @@ def test_resolve_fallback_in_read_only_session_explains(nexus, monkeypatch):
     def run(script, variables=None):
         raise NexusError("Nexus 403: read-only", 403)
 
-    monkeypatch.setattr(write_guard.pml_dev, "run_with_log", run)
+    monkeypatch.setattr(pml_dev, "run_with_log", run)
     with pytest.raises(ToolError, match="read-only"):
         server.resolve_names(["/A"])
 
@@ -171,15 +171,14 @@ def pml(monkeypatch):
     runs = []
     state = {"values": {}, "ok": True, "raise": None}
 
-    def guarded(script, variables):
-        runs.append(("guarded", script))
-        if state["raise"]:
+    def run(script, variables=None):
+        runs.append(script)
+        if state["raise"] and ".delete()" not in script:
             raise state["raise"]
         return {"Ok": state["ok"], "Errors": [] if state["ok"] else ["boom"], "Log": "",
                 "Values": {v: state["values"].get(i) for i, v in enumerate(variables or [])}}
 
-    monkeypatch.setattr(write_guard, "guarded_run", guarded)
-    monkeypatch.setattr(write_guard.pml_dev, "run_with_log", lambda s, v=None: runs.append(("raw", s)) or {"Ok": True})
+    monkeypatch.setattr(pml_dev, "run_with_log", run)
     return runs, state
 
 
@@ -188,8 +187,8 @@ def test_pml_eval_returns_values_in_order_and_cleans_up(pml):
     state["values"] = {0: 3.0, 1: "ab"}
     out = server.pml_eval(["1 + 2", "|a| & |b|"])
     assert out == {"values": [3.0, "ab"], "ok": True}
-    assert runs[0][0] == "guarded" and "= 1 + 2" in runs[0][1]
-    assert runs[1][0] == "raw" and ".delete()" in runs[1][1]
+    assert "= 1 + 2" in runs[0]
+    assert ".delete()" in runs[1]
 
 
 def test_pml_eval_reports_errors(pml):
@@ -199,11 +198,29 @@ def test_pml_eval_reports_errors(pml):
     assert out["ok"] is False and out["errors"] == ["boom"]
 
 
-def test_pml_eval_read_only_message(pml):
+def test_pml_eval_passes_a_nexus_refusal_through_unchanged(pml):
     runs, state = pml
-    state["raise"] = NexusError("Nexus 403: read-only", 403)
-    with pytest.raises(ToolError, match="writable session"):
+    state["raise"] = NexusError("Nexus 403: Test code refused: nope", 403)
+    with pytest.raises(NexusError) as caught:
         server.pml_eval(["1"])
+    assert str(caught.value) == "Nexus 403: Test code refused: nope"
+
+
+NOTES = {"Warnings": ["parked at WORLD"], "Violations": [{"Db": "PI/DESI/X", "Kind": "write"}]}
+
+
+def test_pml_eval_and_call_function_pass_warnings_and_violations_on(pml, monkeypatch):
+    def run(script, variables=None):
+        return {"Ok": True, "Errors": [], "Log": "", "Values": {}, **NOTES}
+
+    monkeypatch.setattr(pml_dev, "run_with_log", run)
+    for out in (server.pml_eval(["1"]), server.call_pml_function("mcpx")):
+        assert out["Warnings"] == NOTES["Warnings"] and out["Violations"] == NOTES["Violations"]
+
+
+def test_clean_results_carry_no_warning_keys(pml):
+    for out in (server.pml_eval(["1"]), server.call_pml_function("mcpx")):
+        assert "Warnings" not in out and "Violations" not in out
 
 
 @pytest.mark.parametrize("bad", ["1;2", "1\nSAVEWORK X", ""])
@@ -217,14 +234,14 @@ def test_call_function_quotes_arguments(pml):
     runs, state = pml
     state["values"] = {0: "ok"}
     out = server.call_pml_function("!!mcpecho", ["hi there", 2, 1.5, True])
-    assert re.fullmatch(r"!!mcpCall[0-9a-f]{6} = !!mcpecho\(\|hi there\|, 2, 1\.5, true\)", runs[0][1])
+    assert re.fullmatch(r"!!mcpCall[0-9a-f]{6} = !!mcpecho\(\|hi there\|, 2, 1\.5, true\)", runs[0])
     assert out["value"] == "ok" and out["ok"]
 
 
 def test_call_function_without_return(pml):
     runs, _ = pml
     server.call_pml_function("mcpdo", [], returns=False)
-    assert runs[0][1] == "!!mcpdo()"
+    assert runs[0] == "!!mcpdo()"
     assert len(runs) == 1  # nothing to clean up
 
 

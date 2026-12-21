@@ -87,19 +87,34 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Panel\panel.html">
+      <LogicalName>AVEVA_Nexus.Panel.panel.html</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="Addin\AVEVA_Nexux_Addin.cs" />
     <Compile Include="Controllers\ElementController.cs" />
     <Compile Include="Controllers\PmlController.cs" />
+    <Compile Include="Controllers\WorkController.cs" />
     <Compile Include="Exceptions\NexusException.cs" />
     <Compile Include="Exceptions\VariableNotFoundException.cs" />
     <Compile Include="Http\RouteContext.cs" />
     <Compile Include="Http\CorsPolicy.cs" />
+    <Compile Include="Http\PanelAuth.cs" />
     <Compile Include="Http\Router.cs" />
+    <Compile Include="Http\PanelPage.cs" />
     <Compile Include="Http\BatchRunner.cs" />
     <Compile Include="Http\JsonBody.cs" />
     <Compile Include="Models\BatchModels.cs" />
     <Compile Include="Models\ElementModels.cs" />
     <Compile Include="Models\HealthInfo.cs" />
+    <Compile Include="Models\DbInfo.cs" />
+    <Compile Include="Guard\AuditLog.cs" />
+    <Compile Include="Guard\GuardState.cs" />
+    <Compile Include="Guard\ReferenceCheck.cs" />
+    <Compile Include="Guard\RunWatch.cs" />
+    <Compile Include="Guard\Violation.cs" />
+    <Compile Include="Services\LogFiles.cs" />
     <Compile Include="Query\TreeWalk.cs" />
     <Compile Include="Query\TypeNameMap.cs" />
     <Compile Include="Validation\ElementRefs.cs" />
@@ -123,16 +138,36 @@
     <Compile Include="Models\RunResult.cs" />
     <Compile Include="Models\ScriptUnit.cs" />
     <Compile Include="Models\TableResult.cs" />
+    <Compile Include="Controllers\GuardController.cs" />
+    <Compile Include="Controllers\MonitorController.cs" />
+    <Compile Include="Guard\GuardStartup.cs" />
+    <Compile Include="Guard\HostConfigGuard.cs" />
+    <Compile Include="Services\GuardService.cs" />
+    <Compile Include="Services\MonitorService.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Query\Paging.cs" />
     <Compile Include="Scripts\PmlGuard.cs" />
+    <Compile Include="Scripts\PmlScan.cs" />
+    <Compile Include="Services\SandboxService.cs" />
+    <Compile Include="Controllers\SandboxController.cs" />
     <Compile Include="Scripts\ScriptSplitter.cs" />
     <Compile Include="Http\SimpleHttpServer.cs" />
     <Compile Include="Services\ElementService.cs" />
     <Compile Include="Services\PmlService.cs" />
+    <Compile Include="Services\WorkService.cs" />
     <Compile Include="Services\QueryService.cs" />
     <Compile Include="Validation\PmlInputValidator.cs" />
     <Compile Include="Validation\RequestGuards.cs" />
+    <Compile Include="Http\PortSelection.cs" />
+    <Compile Include="Integration\ManagerClient.cs" />
+    <Compile Include="Config\AutoStartPolicy.cs" />
+    <!-- Pipe protocol shared with the Nexus Manager (also built as src\Nexus.Contracts\Nexus.Contracts.csproj). -->
+    <Compile Include="..\..\src\Nexus.Contracts\ManagerProtocol.cs">
+      <Link>Contracts\ManagerProtocol.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\Nexus.Contracts\ManagerMessages.cs">
+      <Link>Contracts\ManagerMessages.cs</Link>
+    </Compile>
   </ItemGroup>
   <ItemGroup>
     <Content Include="E3DInstallationDir\DesignAddins.xml" />

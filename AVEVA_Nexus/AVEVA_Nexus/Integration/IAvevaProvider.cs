@@ -1,4 +1,5 @@
 ﻿using AVEVA_Nexus.Models;
+using System;
 using System.Collections.Generic;
 
 namespace AVEVA_Nexus.Integration
@@ -57,5 +58,41 @@ namespace AVEVA_Nexus.Integration
 
         // Attribute values of one element as E3D text; unknown attribute or unreadable value -> null.
         Dictionary<string, object> ReadAttributes(string dbref, IList<string> attributes);
+
+        // ---- guard seam (databases, parking, saving, claims, events) -------------------------------------------
+
+        // Databases of the current MDB.
+        DbInfo[] ListDatabases();
+
+        // Name of the database an element (dbref or "/NAME") lives in; null if the element does not exist; throws
+        // if the database cannot be determined.
+        string DbOf(string reference);
+
+        // Database of the current element; null if unknown.
+        string CurrentDb();
+
+        // Moves the current element to the WORLD.
+        void ParkAtWorld();
+
+        // Saves that database only and releases this session's claims. NexusException(400) with E3D's message on failure.
+        void SaveWork(string db);
+
+        // Discards this session's changes on that database (MDB.QuitWork).
+        void DiscardChanges(string db);
+
+        // Dbrefs claimed by this session.
+        string[] ClaimedRefs();
+
+        // Dbrefs changed this session in that database; null if there is no reliable way to know.
+        string[] ChangedElements(string db);
+
+        // Called with (dbName, "claim"|"change") for every E3D claim or change event, on the thread that raised it.
+        void SetTouchListener(Action<string, string> onTouch);
+
+        // True only when the E3D claim and change events are really subscribed (the run watch depends on them).
+        bool TouchEventsActive { get; }
+
+        // Called when the MDB is opened or closed.
+        void SetMdbListener(Action onMdbChanged);
     }
 }

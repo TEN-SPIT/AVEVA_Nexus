@@ -28,8 +28,7 @@ namespace AVEVA_Nexus.Controllers
 
         public ApiResponse Run(string json)
         {
-            ReadOnlyMode.EnsureWritable();
-
+            // No read-only check here: PmlService.Precheck refuses (and audits) it inside the gate.
             RunRequest request = Http.JsonBody.Parse<RunRequest>(json);
 
             // Success stays true even when some lines failed: the errors are part of the result.
@@ -39,8 +38,7 @@ namespace AVEVA_Nexus.Controllers
         public ApiResponse Execute(
             string json)
         {
-            ReadOnlyMode.EnsureWritable();
-
+            // No read-only check here: PmlService.Precheck refuses (and audits) it inside the gate.
             ExecuteRequest request = Http.JsonBody.Parse<ExecuteRequest>(json);
 
             if (request == null || string.IsNullOrWhiteSpace(request.Command))

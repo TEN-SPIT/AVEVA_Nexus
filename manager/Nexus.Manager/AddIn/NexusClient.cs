@@ -1,0 +1,129 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Nexus.Manager.Registry;
+
+namespace Nexus.Manager.AddIn;
+
+/// <summary>
+/// HTTP client for the add-ins. Every Nexus response is an envelope {Success, Data, Error, Message, RequestId};
+/// this returns only Data and turns any failure into a <see cref="NexusException"/> the model can act on.
+/// Only read routes go through here, so a dropped connection is retried once.
+/// </summary>
+public sealed class NexusClient : IDisposable
+{
+    public const string TokenHeader = "X-Nexus-Token";
+    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(180); // as the Python MCP: long enough for the add-in to answer 503 "gate busy" itself
+
+    private static readonly Dictionary<int, string> StatusHints = new()
+    {
+        [400] = "Nexus rejected the request (bad input or the PML failed).",
+        [401] = "Nexus rejected the token of this session.",
+        [403] = "Nexus is in read-only mode (or the request came from a browser origin).",
+        [404] = "Not found: the route, variable or element does not exist.",
+        [405] = "Method not allowed for this Nexus route.",
+        [500] = "Nexus had an internal error.",
+    };
+
+    private readonly ConcurrentDictionary<string, HttpClient> clients = new();
+
+    public async Task<JsonNode?> CallAsync(
+        Session session, HttpMethod method, string path, IEnumerable<KeyValuePair<string, string?>>? query = null,
+        JsonNode? body = null, CancellationToken ct = default)
+    {
+        var http = clients.GetOrAdd(session.BaseUrl, Create);
+        HttpResponseMessage response;
+        for (var attempt = 1; ; attempt++)
+        {
+            using var request = new HttpRequestMessage(method, path + QueryString(query));
+            if (session.Token is not null)
+                request.Headers.Add(TokenHeader, session.Token);
+            if (body is not null)
+                request.Content = JsonContent.Create(body);
+            try
+            {
+                response = await http.SendAsync(request, ct);
+                break;
+            }
+            catch (HttpRequestException e) when (e.HttpRequestError == HttpRequestError.ConnectionError)
+            {
+                throw new NexusException(
+                    $"Cannot reach Nexus of session {session.SessionId} at {session.BaseUrl}. Is that E3D still running?");
+            }
+            catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new NexusException("Nexus did not answer in time (E3D may be busy with another request).");
+            }
+            catch (HttpRequestException) when (attempt == 1)
+            {
+                // Dropped connection on a read: repeat once.
+            }
+            catch (HttpRequestException e)
+            {
+                throw new NexusException(
+                    $"Connection to Nexus lost ({e.HttpRequestError}); E3D may have restarted or crashed.");
+            }
+        }
+        using (response)
+            return await ReadEnvelopeAsync(response, ct);
+    }
+
+    private static HttpClient Create(string baseUrl) =>
+        new(new SocketsHttpHandler { ConnectTimeout = ConnectTimeout })
+        {
+            BaseAddress = new Uri(baseUrl.TrimEnd('/') + "/"),
+            Timeout = ReadTimeout,
+        };
+
+    private static string QueryString(IEnumerable<KeyValuePair<string, string?>>? query)
+    {
+        var pairs = query?.Where(p => p.Value is not null).ToList();
+        if (pairs is not { Count: > 0 })
+            return "";
+        var text = new StringBuilder("?");
+        foreach (var (key, value) in pairs)
+            text.Append(text.Length > 1 ? "&" : "").Append(Uri.EscapeDataString(key)).Append('=')
+                .Append(Uri.EscapeDataString(value!));
+        return text.ToString();
+    }
+
+    private static async Task<JsonNode?> ReadEnvelopeAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        JsonObject? envelope;
+        try
+        {
+            envelope = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct)) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            envelope = null;
+        }
+
+        if (response.IsSuccessStatusCode && envelope is not null && Nodes.Flag(envelope["Success"]) != false)
+        {
+            var data = envelope["Data"];
+            envelope.Remove("Data");
+            return data;
+        }
+
+        var status = (int)response.StatusCode;
+        var detail = Nodes.Text(envelope?["Message"]) ?? Nodes.Text(envelope?["Error"]);
+        var routeMissing = response.StatusCode == HttpStatusCode.NotFound
+            && (detail is null || detail.StartsWith("Route Not Found") || detail.StartsWith("Unsupported"));
+        // Nexus usually explains itself ("Unknown element type 'X'"); the generic hint is only a fallback.
+        var message = detail is not null
+            ? $"Nexus {status}: {detail}"
+            : StatusHints.GetValueOrDefault(status, $"Unexpected HTTP status {status}.");
+        throw new NexusException(message, status, routeMissing);
+    }
+
+    public void Dispose()
+    {
+        foreach (var client in clients.Values)
+            client.Dispose();
+    }
+}

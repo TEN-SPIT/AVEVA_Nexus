@@ -33,6 +33,7 @@ setup form !!nexusmcp dialog
     button .bstart   'Iniciar'    at x1 ymax+0.4 tooltip 'Inicia Nexus en esta sesion con el modo elegido' callback '!this.startserver()' width 10
     button .bstop    'Parar'      at xmax+1 ymin tooltip 'Para Nexus en esta sesion (Claude deja de tener acceso)' callback '!this.stopserver()' width 10
     button .brefresh 'Actualizar' at xmax+1 ymin tooltip 'Vuelve a leer el estado de Nexus' callback '!this.refresh()' width 10
+    button .bpanel   'Panel'      at x1 ymax+0.2 tooltip 'Abre el panel web de permisos de Nexus en el navegador (solo con Nexus en marcha)' callback '!this.openpanel()' width 10
 
 exit
 
@@ -131,12 +132,14 @@ define method .refresh()
         !this.url.val = 'Escuchando en ' & !url
         !this.bstart.active = FALSE
         !this.bstop.active = TRUE
+        !this.bpanel.active = TRUE
     else
         !this.state.val = 'Nexus: PARADO'
         !this.paint('grey')
         !this.url.val = 'Al iniciar escuchará en ' & !url
         !this.bstart.active = TRUE
         !this.bstop.active = FALSE
+        !this.bpanel.active = FALSE
     endif
     !this.info.val = !this.version()
 endmethod
@@ -192,6 +195,26 @@ define method .startserver()
         endif
     endif
     !this.apply('start', !writable)
+endmethod
+
+--|------------------------------------------------------------------------------------------------
+-- Abre en el navegador el panel web de Nexus (permisos por base de datos, cambios, sesiones, actividad).
+-- HostConfig.OpenPanel crea un enlace de un solo uso (valido 60 s). Necesita la DLL nueva.
+define method .openpanel()
+    if not !!nexusisrunning() then
+        !this.msg.val = 'Nexus está parado: inícialo para abrir el panel.'
+        return
+    endif
+    !ok = TRUE
+    !!nexusHost.OpenPanel()
+    handle any
+        !ok = FALSE
+    endhandle
+    if !ok then
+        !this.msg.val = 'Panel abierto en el navegador (el enlace vale 60 s).'
+    else
+        !this.msg.val = 'No se pudo abrir el panel: ¿DLL de Nexus antigua?'
+    endif
 endmethod
 
 --|------------------------------------------------------------------------------------------------

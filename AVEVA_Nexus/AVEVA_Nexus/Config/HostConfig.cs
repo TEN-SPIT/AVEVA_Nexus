@@ -24,12 +24,14 @@ namespace AVEVA_Nexus.Config
 
         [PMLNetCallable()]
         public void SetPrefix(string prefix = "http://localhost:5000/") {
+            AVEVA_Nexus.Guard.HostConfigGuard.EnsureOutsideRun("SetPrefix");
             SimpleHttpServer.Prefix = prefix;
         }
 
         [PMLNetCallable()]
         public void Start()
         {
+            AVEVA_Nexus.Guard.HostConfigGuard.EnsureOutsideRun("Start");
             // PML calls this on E3D's interface thread. In a graphical session capture its context so that
             // every E3D call is run there (see AvevaGate). Headless sessions have no context: unchanged.
             // ON by default when a context exists: in a graphical E3D, running model writes from a background
@@ -44,6 +46,16 @@ namespace AVEVA_Nexus.Config
             AvevaGate.Configure(Environment.GetEnvironmentVariable);
             Console.WriteLine("Nexus dispatch mode: " + AvevaGate.Mode);
             _host.Start();
+
+            // Register with the Nexus Manager, if one runs (background thread: never blocks or throws here; it
+            // retries every 10 s when there is no Manager). Prefix is now the address really bound.
+            ManagerClient.StartForHost(SimpleHttpServer.Prefix, AvevaGate.Mode == "ui-thread",
+                AVEVA_Nexus.Models.HealthInfo.VersionOf(typeof(HostConfig).Assembly));
+
+            // Best effort: take the real databases into the guard now (all Blocked) so the panel and the first
+            // request see them. A failure here never stops Nexus: the guard also starts lazily on first use.
+            try { AVEVA_Nexus.Guard.GuardStartup.EnsureStarted(Providers.Create()); }
+            catch (Exception ex) { try { AVEVA_Nexus.Logging.NexusLogger.Error(ex); } catch { } }
         }
 
         // "ui-thread" (E3D calls run on the interface thread) or "direct" (on the request thread).
@@ -56,7 +68,15 @@ namespace AVEVA_Nexus.Config
         [PMLNetCallable()]
         public void Stop()
         {
-            _host?.Stop();
+            AVEVA_Nexus.Guard.HostConfigGuard.EnsureOutsideRun("Stop");
+            // Tell the Nexus Manager first (bye), while the listener still answers. Never throws.
+            ManagerClient.StopCurrent();
+            // Permissions die with the Nexus session even if stopping the listener throws: nothing stays granted,
+            // the panel's cookies are void, and the next Start re-reads the databases.
+            AVEVA_Nexus.Guard.GuardStartup.StopSession(
+                () => _host?.Stop(),
+                () => SimpleHttpServer.Panel.Revoke(),
+                AVEVA_Nexus.Guard.GuardStartup.Clear);
         }
 
         // True while the gateway is listening (so a button can tell "already started" from "stopped").
@@ -70,6 +90,9 @@ namespace AVEVA_Nexus.Config
         [PMLNetCallable()]
         public void SetWritable(bool writable)
         {
+            // SetWritable(false) is always allowed. Becoming writable is for the human's UI only (a script reaches
+            // this object through the PML global !!nexusHost) and never while a violation is unacknowledged.
+            if (writable) AVEVA_Nexus.Guard.HostConfigGuard.EnsureCanBecomeWritable();
             ReadOnlyMode.SetWritable(writable);
         }
 
@@ -82,10 +105,22 @@ namespace AVEVA_Nexus.Config
         }
 
         // Address the gateway listens on (or will listen on at the next Start), e.g. "http://localhost:5001/".
+        // Without SetPrefix or NEXUS_PORT, Start picks a free loopback port and this reports it once started.
         [PMLNetCallable()]
         public string Prefix()
         {
             return SimpleHttpServer.Prefix;
+        }
+
+        // Opens the panel in the default browser: issues a one-time nonce (valid 60 s) that the server trades
+        // for the panel's session cookie.
+        [PMLNetCallable()]
+        public void OpenPanel()
+        {
+            AVEVA_Nexus.Guard.HostConfigGuard.EnsureOutsideRun("OpenPanel");
+            string nonce = SimpleHttpServer.Panel.IssueNonce(DateTime.UtcNow);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                SimpleHttpServer.Prefix + "panel?nonce=" + nonce) { UseShellExecute = true });
         }
 
         // Add-in version, the same text as GET /api/Health (e.g. "1.1.0+3d20ae6").

@@ -233,15 +233,6 @@ def test_audit_log_is_append_only(tmp_path):
     assert [e["project"] for e in entries(tmp_path)] == ["P0", "P1", "P2"]
 
 
-def test_save_pml_and_delete_pml_are_audited(tmp_path, monkeypatch):
-    import pml_dev
-
-    monkeypatch.setattr(pml_dev, "SANDBOX", tmp_path / "sb")
-    server.save_pml("function", "mcpa", "define function !!mcpa()\nendfunction")
-    server.delete_pml("function", "mcpa")
-    assert [e["tool"] for e in entries(tmp_path)] == ["save_pml", "delete_pml"]
-
-
 def test_unwritable_audit_path_never_breaks_the_call(monkeypatch, tmp_path):
     blocker = tmp_path / "file"
     blocker.write_text("x")

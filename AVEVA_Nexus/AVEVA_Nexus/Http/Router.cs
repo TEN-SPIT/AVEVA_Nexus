@@ -3,6 +3,7 @@ using AVEVA_Nexus.Exceptions;
 using AVEVA_Nexus.Integration;
 using AVEVA_Nexus.Logging;
 using AVEVA_Nexus.Models;
+using AVEVA_Nexus.Services;
 using AVEVA_Nexus.Validation;
 using System;
 using System.Collections.Generic;
@@ -17,6 +18,10 @@ namespace AVEVA_Nexus.Http
         private readonly PmlController _pml;
         private readonly ElementController _element;
         private readonly SessionController _session;
+        private readonly WorkController _work;
+        private readonly GuardController _guard;
+        private readonly MonitorController _monitor;
+        private readonly SandboxController _sandbox;
 
         // Production path (SimpleHttpServer): each controller builds its services from Providers.Create(), as before.
         public Router()
@@ -24,6 +29,10 @@ namespace AVEVA_Nexus.Http
             _pml = new PmlController();
             _element = new ElementController();
             _session = new SessionController();
+            _work = new WorkController();
+            _guard = new GuardController();
+            _monitor = new MonitorController();
+            _sandbox = new SandboxController();
         }
 
         // Every controller and service shares the given provider (unit tests pass an in-memory one).
@@ -33,6 +42,10 @@ namespace AVEVA_Nexus.Http
             _pml = new PmlController(provider);
             _element = new ElementController(provider);
             _session = new SessionController(provider);
+            _work = new WorkController(provider);
+            _guard = new GuardController(provider);
+            _monitor = new MonitorController(provider);
+            _sandbox = new SandboxController(new SandboxService(Environment.GetEnvironmentVariable("NEXUS_PML_SANDBOX"), provider));
         }
 
         //public object Route(RouteContext context)
@@ -146,6 +159,77 @@ namespace AVEVA_Nexus.Http
             {
                 RequireMethod(context, "GET");
                 return _session.Info();
+            }
+
+            if (segments[1].Equals("Work", StringComparison.OrdinalIgnoreCase) &&
+                segments.Length >= 3 &&
+                segments[2].Equals("Save", StringComparison.OrdinalIgnoreCase))
+            {
+                RequireMethod(context, "POST");
+                return _work.Save(context.Body);
+            }
+
+            if (segments[1].Equals("Guard", StringComparison.OrdinalIgnoreCase) && segments.Length >= 3)
+            {
+                // Panel-only: every Guard route is POST and the controller refuses (401) without the panel session.
+                string action = segments[2];
+                bool panel = context.PanelSession;
+                if (action.Equals("Set", StringComparison.OrdinalIgnoreCase))
+                {
+                    RequireMethod(context, "POST");
+                    return _guard.Set(panel, context.Body);
+                }
+                if (action.Equals("Mode", StringComparison.OrdinalIgnoreCase))
+                {
+                    RequireMethod(context, "POST");
+                    return _guard.Mode(panel, context.Body);
+                }
+                if (action.Equals("Panic", StringComparison.OrdinalIgnoreCase))
+                {
+                    RequireMethod(context, "POST");
+                    return _guard.Panic(panel);
+                }
+                if (action.Equals("Acknowledge", StringComparison.OrdinalIgnoreCase))
+                {
+                    RequireMethod(context, "POST");
+                    return _guard.Acknowledge(panel);
+                }
+                if (action.Equals("Discard", StringComparison.OrdinalIgnoreCase))
+                {
+                    RequireMethod(context, "POST");
+                    return _guard.Discard(panel, context.Body);
+                }
+            }
+
+            if (segments[1].Equals("Monitor", StringComparison.OrdinalIgnoreCase) &&
+                segments.Length >= 3 &&
+                segments[2].Equals("State", StringComparison.OrdinalIgnoreCase))
+            {
+                // Panel only: an MCP client has no business reading the live monitor.
+                if (!context.PanelSession) throw new NexusException("Panel session required", 401);
+                RequireMethod(context, "GET");
+                // GuardState must be initialised before the monitor reads it (idempotent, process-wide).
+                _guard.EnsureStarted();
+                return _monitor.State();
+            }
+
+            if (segments[1].Equals("Sandbox", StringComparison.OrdinalIgnoreCase) && segments.Length >= 3)
+            {
+                if (segments[2].Equals("Save", StringComparison.OrdinalIgnoreCase))
+                {
+                    RequireMethod(context, "POST");
+                    return _sandbox.Save(context.Body);
+                }
+                if (segments[2].Equals("Delete", StringComparison.OrdinalIgnoreCase))
+                {
+                    RequireMethod(context, "POST");
+                    return _sandbox.Delete(context.Body);
+                }
+                if (segments[2].Equals("List", StringComparison.OrdinalIgnoreCase))
+                {
+                    RequireMethod(context, "GET");
+                    return _sandbox.List();
+                }
             }
 
             throw new NexusException(
