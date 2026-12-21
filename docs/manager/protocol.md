@@ -36,6 +36,18 @@ Claude Code --MCP stdio--> Nexus Manager --HTTP--> add-in (one per E3D, own port
 - `project`, `mdb`, `module`, `user`, `e3dVersion`: as `GET /api/Session/Info` reports them; null when unknown.
 - `graphical`: true when the add-in captured a UI context (`AvevaGate.Mode == "ui-thread"`).
 
+Clarifications from the add-in implementation (no change to the contract above):
+
+- After a reconnect the add-in sends `register` again with the same `sessionId` (one per listener start, not per
+  pipe connection). The Manager must treat it as the same session.
+- When the add-in could not read E3D at registration (busy gate), `project`/`mdb`/`module`/`user`/`e3dVersion` are
+  null and an `update` follows once they can be read. `update` also follows a `HostConfig.SetWritable`.
+- `baseUrl` is always callable from the same machine: a `+`/`*` prefix (the `NEXUS_PORT` autostart binds
+  `http://+:<port>/`) is reported as `http://localhost:<port>/`.
+- The C# message classes are in `src/Nexus.Contracts` (namespace `Nexus.Contracts`): `RegisterMessage`,
+  `HeartbeatMessage`, `UpdateMessage`, `ByeMessage`, `AckMessage`, `ErrorMessage`, all deriving from
+  `ManagerMessage` (`Type`), plus the constants in `ManagerProtocol` and `ManagerMessageTypes`.
+
 ## Messages, Manager to add-in
 
 | type | when | fields |

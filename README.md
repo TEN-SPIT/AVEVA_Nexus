@@ -50,6 +50,21 @@ with the **Panel** button of the E3D form), never by the API client. The Python 
 Details, routes and the limits of the security model: [docs/guard-and-panel.md](docs/guard-and-panel.md). Not yet
 verified in a live E3D: see the Status section there.
 
+# Nexus Manager registration
+
+Every add-in registers its session with the Nexus Manager (one local process per Windows user) over the named pipe
+`nexus-manager` (`NEXUS_MANAGER_PIPE` overrides it): `register` when the HTTP listener starts, a `heartbeat` every
+5 s, `update` when the module, MDB or read-only mode change, `bye` on `Stop`. With no Manager running nothing changes:
+the add-in serves HTTP as before and retries the pipe every 10 s in the background. Protocol:
+[docs/manager/protocol.md](docs/manager/protocol.md); shared message classes: `src/Nexus.Contracts`.
+
+- Port: `SetPrefix(...)` and `NEXUS_PORT` work as before. With neither, `Start` binds a free loopback port
+  (`http://localhost:<port>/`, `Prefix()` reports it) instead of 5000.
+- Autostart on load: when `NEXUS_PORT` is set (as before) or when the Manager pipe exists; `NEXUS_AUTOSTART=0` turns
+  both off.
+- The register message carries `NEXUS_LAUNCH_ID` and `NEXUS_TOKEN` of the E3D process, so the Manager can match a
+  launch and call the add-in. Nothing on the pipe can make a session writable.
+
 # Architecture
 
 ## Request Flow
@@ -694,6 +709,8 @@ Windows, PowerShell, E3D 3.1 installed (its DLLs are used as references) and Vis
 ```powershell
 scripts\build.ps1                    # -> out\AVEVA_Nexux_Addin.dll
 scripts\run-tests.ps1                # unit tests, no E3D needed
+dotnet run --project tests/Nexus.Tests.Core   # the same unit tests on .NET 10 (Linux too; CI job csharp-unit-linux);
+                                              # set NEXUS_PANEL_HTML to AVEVA_Nexus/AVEVA_Nexus/Panel/panel.html
 scripts\install-runtime.ps1 -Runtime <runtime folder> [-Force]   # create/update a runtime from launcher\ (keeps config\projects.json)
 scripts\deploy-local.ps1 -Runtime <runtime folder>             # build into versions\<version> and point current.txt at it
 scripts\deploy-local.ps1 -Runtime <runtime folder> -Restart -Project <code> [-Writable]   # ... and restart the TTY session
