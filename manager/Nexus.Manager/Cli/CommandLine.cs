@@ -19,7 +19,8 @@ public static class CommandLine
           project list                list the configured projects
           project add <name> [options]
                                       add or replace a project: --project --mdb --module --module3d --user
-                                      --auth --product --init --mon
+                                      --auth --product --init --mon, and --auto-enable (turn Nexus
+                                      on by itself in every E3D of this project)
           project remove <name>       remove a project
 
         Environment: NEXUS_MANAGER_PIPE (pipe name, default nexus-manager), NEXUS_CONFIG (config file),

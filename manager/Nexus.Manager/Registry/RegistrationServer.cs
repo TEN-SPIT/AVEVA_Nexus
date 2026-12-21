@@ -7,7 +7,8 @@ namespace Nexus.Manager.Registry;
 /// Serves one add-in connection of the registration pipe until it closes. Its sessions are attached to
 /// <see cref="AddInConnections"/> so the Manager can send them commands over the same pipe.
 /// </summary>
-public sealed class RegistrationServer(SessionRegistry registry, AddInConnections? connections = null)
+public sealed class RegistrationServer(
+    SessionRegistry registry, AddInConnections? connections = null, AutoEnabler? autoEnabler = null)
 {
     private readonly AddInConnections connections = connections ?? new AddInConnections();
 
@@ -46,7 +47,5 @@ public sealed class RegistrationServer(SessionRegistry registry, AddInConnection
     }
 
     /// <summary>Runs after the ack was written. Must not wait for a command: the result comes on this reader.</summary>
-    private void AfterRegister(Session session)
-    {
-    }
+    private void AfterRegister(Session session) => autoEnabler?.Run(session, connections);
 }

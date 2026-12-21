@@ -14,7 +14,7 @@ namespace Nexus.Manager.Sessions;
 /// </summary>
 public sealed class ManagerHost(
     PipeNames names, SessionRegistry registry, ControlClient control, TimeProvider time, ILogger<ManagerHost> logger,
-    AddInConnections? connections = null)
+    AddInConnections? connections = null, AutoEnabler? autoEnabler = null)
     : BackgroundService, ISessionSource
 {
     private readonly AddInConnections connections = connections ?? new AddInConnections();
@@ -59,7 +59,7 @@ public sealed class ManagerHost(
 
     private Task ServeAsync(System.IO.Pipes.NamedPipeServerStream first, CancellationToken ct)
     {
-        var registration = new RegistrationServer(registry, connections);
+        var registration = new RegistrationServer(registry, connections, autoEnabler);
         var controlServer = new ControlServer(registry, connections);
         return Task.WhenAll(
             new PipeListener(names.Registry, registration.ServeAsync, logger).RunAsync(first, ct),

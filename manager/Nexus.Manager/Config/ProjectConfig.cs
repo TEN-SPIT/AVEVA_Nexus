@@ -15,6 +15,12 @@ public sealed record ProjectConfig
     public string? User { get; init; }
     public string? Auth { get; init; }
     public string? Mdb { get; init; }
+
+    /// <summary>
+    /// Turn Nexus on by itself in every E3D of this project (matched by <see cref="Project"/>, ignoring case) as soon
+    /// as it shows up in the Manager. Off by default: Nexus stays off until the person turns it on.
+    /// </summary>
+    public bool AutoEnable { get; init; }
 }
 
 public sealed record ManagerConfig
