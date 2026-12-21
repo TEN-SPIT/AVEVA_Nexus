@@ -1,0 +1,355 @@
+using System.Diagnostics;
+using Nexus.Manager.Config;
+using Nexus.Manager.Control;
+using Nexus.Manager.Launch;
+using Nexus.Manager.Pipes;
+using Nexus.Manager.Registry;
+
+namespace Nexus.App;
+
+internal sealed class MainForm : Form
+{
+    private static readonly Color Ink = Color.FromArgb(28, 33, 40);
+    private static readonly Color Paper = Color.FromArgb(246, 245, 241);
+    private static readonly Color On = Color.FromArgb(33, 128, 84);
+    private static readonly Color Edit = Color.FromArgb(196, 98, 16);
+    private static readonly Color Muted = Color.FromArgb(120, 124, 130);
+
+    private readonly PipeNames names;
+    private readonly ControlClient control;
+    private readonly ConfigStore store = ConfigStore.FromEnvironment();
+    private readonly ListView list = new();
+    private readonly Button enable = Action("Activar Nexus aquí");
+    private readonly Button disable = Action("Desactivar");
+    private readonly Button edit = Action("Permitir edición");
+    private readonly Button readOnly = Action("Solo lectura");
+    private readonly ComboBox projects = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
+    private readonly TextBox mdb = new() { Width = 200, PlaceholderText = "MDB (vacío: la del proyecto)" };
+    private readonly Button login = Action("Guardar contraseña…");
+    private readonly Button launch = Action("Abrir sesión en segundo plano");
+    private readonly Label status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted };
+    private readonly System.Windows.Forms.Timer refresh = new() { Interval = 2000 };
+    private IReadOnlyList<Session> sessions = [];
+    private bool busy;
+
+    public MainForm(PipeNames names)
+    {
+        this.names = names;
+        control = new ControlClient(names);
+        Text = "Nexus";
+        Font = new Font("Segoe UI", 9.5f);
+        BackColor = Paper;
+        MinimumSize = new Size(900, 520);
+        Size = new Size(1080, 600);
+        StartPosition = FormStartPosition.CenterScreen;
+
+        var header = new Panel { Dock = DockStyle.Top, Height = 64, BackColor = Ink };
+        header.Controls.Add(new Label
+        {
+            Text = "NEXUS", ForeColor = Color.White, Font = new Font("Segoe UI Semibold", 18f), AutoSize = true,
+            Location = new Point(18, 10),
+        });
+        header.Controls.Add(new Label
+        {
+            Text = "Sesiones de E3D abiertas en este PC. Elige una y activa Nexus para que Claude trabaje en ella.",
+            ForeColor = Color.FromArgb(190, 196, 204), AutoSize = true, Location = new Point(21, 42),
+        });
+
+        list.Dock = DockStyle.Fill;
+        list.View = View.Details;
+        list.FullRowSelect = true;
+        list.MultiSelect = false;
+        list.HideSelection = false;
+        list.BorderStyle = BorderStyle.None;
+        list.Font = new Font("Segoe UI", 10f);
+        foreach (var (title, width) in new[] { ("Nexus", 90), ("Permiso", 100), ("Proyecto", 90), ("MDB", 170), ("Módulo", 90),
+                     ("Usuario", 90), ("Tipo", 110), ("Puerto", 70), ("PID", 70), ("Id", 90) })
+            list.Columns.Add(title, width);
+        list.SelectedIndexChanged += (_, _) => UpdateButtons();
+
+        var actions = Row(DockStyle.Top, 52, enable, disable, Spacer(), edit, readOnly);
+        enable.Click += async (_, _) => await ChangeAsync("enable");
+        disable.Click += async (_, _) => await ChangeAsync("disable");
+        edit.Click += async (_, _) =>
+        {
+            if (Selected() is not { } s)
+                return;
+            var answer = MessageBox.Show(this,
+                $"Claude podrá crear, cambiar y borrar elementos en {s.Project} {s.Mdb} ({s.Module}) en vivo.\n\n" +
+                "Guardar (SAVEWORK) sigue siendo aparte: Claude solo puede guardar con save_work, base de datos a base de datos.\n\n¿Permitir edición?",
+                "Permitir edición", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (answer == DialogResult.Yes)
+                await ChangeAsync("edit");
+        };
+        readOnly.Click += async (_, _) => await ChangeAsync("readonly");
+
+        var launchBox = new GroupBox
+        {
+            Text = "Abrir una sesión nueva en segundo plano (sin ventana, solo lectura al empezar)",
+            Dock = DockStyle.Bottom, Height = 76, Padding = new Padding(10, 6, 10, 6),
+        };
+        var launchRow = Row(DockStyle.Fill, 40, new Label { Text = "Proyecto", AutoSize = true, Padding = new Padding(0, 8, 0, 0) },
+            projects, mdb, login, launch);
+        launchBox.Controls.Add(launchRow);
+        login.Click += (_, _) => SaveLogin();
+        launch.Click += async (_, _) => await LaunchAsync();
+
+        var footer = new Panel { Dock = DockStyle.Bottom, Height = 28, Padding = new Padding(12, 0, 12, 0) };
+        footer.Controls.Add(status);
+
+        var body = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12, 6, 12, 6) };
+        body.Controls.Add(list);
+        Controls.Add(body);
+        Controls.Add(actions);
+        Controls.Add(launchBox);
+        Controls.Add(footer);
+        Controls.Add(header);
+
+        refresh.Tick += async (_, _) => await RefreshAsync();
+        Shown += async (_, _) =>
+        {
+            LoadProjects();
+            await RefreshAsync();
+            refresh.Start();
+        };
+        UpdateButtons();
+    }
+
+    private static Button Action(string text) => new()
+    {
+        Text = text, AutoSize = true, Height = 32, Padding = new Padding(10, 0, 10, 0), FlatStyle = FlatStyle.System,
+        Margin = new Padding(0, 10, 8, 0),
+    };
+
+    private static Control Spacer() => new Panel { Width = 24, Height = 1 };
+
+    private static FlowLayoutPanel Row(DockStyle dock, int height, params Control[] controls)
+    {
+        var row = new FlowLayoutPanel { Dock = dock, Height = height, Padding = new Padding(12, 0, 12, 0), WrapContents = false };
+        foreach (var c in controls)
+        {
+            if (c is TextBox or ComboBox)
+                c.Margin = new Padding(0, 13, 8, 0);
+            row.Controls.Add(c);
+        }
+        return row;
+    }
+
+    private Session? Selected() =>
+        list.SelectedItems.Count == 1 ? list.SelectedItems[0].Tag as Session : null;
+
+    private void UpdateButtons()
+    {
+        var s = Selected();
+        enable.Enabled = !busy && s is { Enabled: false };
+        disable.Enabled = !busy && s is { Enabled: true };
+        edit.Enabled = !busy && s is { Enabled: true, Writable: false };
+        readOnly.Enabled = !busy && s is { Writable: true };
+        launch.Enabled = !busy && projects.SelectedItem is not null;
+        login.Enabled = !busy && projects.SelectedItem is RuntimeProject { Auth: not "windows" };
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            var live = await control.ListAsync();
+            if (live is null)
+            {
+                Status("Arrancando el registro de sesiones…", Muted);
+                return;
+            }
+            sessions = live;
+            Fill();
+        }
+        catch (Exception e)
+        {
+            Status(e.Message, Edit);
+        }
+    }
+
+    private void Fill()
+    {
+        var keep = Selected()?.SessionId;
+        list.BeginUpdate();
+        list.Items.Clear();
+        foreach (var s in sessions.OrderBy(s => s.Project).ThenBy(s => s.Module))
+        {
+            var item = new ListViewItem([
+                s.Enabled ? "● activo" : "○ apagado",
+                s.Writable ? "edición" : "lectura",
+                s.Project ?? "?", s.Mdb ?? "?", s.Module ?? "?", s.User ?? "", s.Graphical ? "con ventana" : "segundo plano",
+                s.Enabled ? s.Port.ToString() : "-", s.Pid.ToString(), s.SessionId[..8],
+            ]) { Tag = s, UseItemStyleForSubItems = false };
+            item.SubItems[0].ForeColor = s.Enabled ? On : Muted;
+            item.SubItems[1].ForeColor = s.Writable ? Edit : Muted;
+            if (s.Writable)
+                item.SubItems[1].Font = new Font(list.Font, FontStyle.Bold);
+            list.Items.Add(item);
+            if (s.SessionId == keep)
+                item.Selected = true;
+        }
+        var known = sessions.Select(s => s.Pid).ToHashSet();
+        foreach (var p in OpenE3d().Where(p => !known.Contains(p.Id)))
+        {
+            var item = new ListViewItem(["sin Nexus", "", "", "", p.ProcessName, "", "con ventana", "-", p.Id.ToString(), ""])
+            { ForeColor = Muted, ToolTipText = "Este E3D no tiene el add-in de Nexus cargado." };
+            list.Items.Add(item);
+        }
+        list.EndUpdate();
+        if (list.Items.Count == 0)
+            Status("No hay ningún E3D abierto con Nexus. Abre E3D como siempre: aparecerá aquí cuando acabe de cargar.", Muted);
+        else if (!busy)
+            Status($"{sessions.Count} sesión(es) con Nexus. Selecciona una para activarla o cambiar su permiso.", Muted);
+        UpdateButtons();
+    }
+
+    private static IEnumerable<Process> OpenE3d() =>
+        new[] { "des", "cata", "draft", "admin" }.SelectMany(n =>
+        {
+            try { return Process.GetProcessesByName(n); }
+            catch (InvalidOperationException) { return []; }
+        });
+
+    private async Task ChangeAsync(string op)
+    {
+        if (Selected() is not { } s)
+            return;
+        await RunAsync(op switch
+        {
+            "enable" => "Activando Nexus…", "disable" => "Desactivando Nexus…",
+            "edit" => "Permitiendo edición…", _ => "Pasando a solo lectura…",
+        }, async () =>
+        {
+            var now = op is "enable" or "disable"
+                ? await control.SwitchAsync(s.SessionId, op == "enable")
+                : await control.SetAccessAsync(s.SessionId, op == "edit");
+            if (now is null)
+                throw new InvalidOperationException("El registro de sesiones no responde.");
+            Status(now.Enabled
+                ? $"Nexus activo en {now.Project} {now.Mdb} ({now.Module}), puerto {now.Port}, {(now.Writable ? "con edición" : "solo lectura")}."
+                : $"Nexus apagado en {now.Project} {now.Mdb}. E3D sigue abierto.", now.Writable ? Edit : On);
+        });
+    }
+
+    private async Task RunAsync(string doing, Func<Task> work)
+    {
+        busy = true;
+        UpdateButtons();
+        Status(doing, Muted);
+        try
+        {
+            await work();
+        }
+        catch (Exception e)
+        {
+            Status(e.Message.Replace("Nexus Manager: ", ""), Edit);
+            if (e.Message.Contains("Unknown op"))
+                MessageBox.Show(this, "El registro lo lleva otro Nexus más antiguo (por ejemplo un 'nexus serve' abierto). " +
+                    "Ciérralo y vuelve a abrir este programa.", "Nexus", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        finally
+        {
+            busy = false;
+            await RefreshAsync();
+        }
+    }
+
+    private void LoadProjects()
+    {
+        projects.Items.Clear();
+        try
+        {
+            var runtime = RuntimeFolder.Find(store);
+            if (runtime is null)
+            {
+                Status("Falta la carpeta del runtime de Nexus para abrir sesiones: `nexus runtime <carpeta>`.", Edit);
+                return;
+            }
+            foreach (var p in RuntimeFolder.Projects(runtime))
+                projects.Items.Add(p);
+            projects.Format += (_, e) =>
+            {
+                if (e.ListItem is RuntimeProject p)
+                    e.Value = $"{p.Name}  ({p.Project} {p.Mdb}){(p.Login == "missing" ? "  · sin contraseña" : "")}";
+            };
+            if (projects.Items.Count > 0)
+                projects.SelectedIndex = 0;
+            projects.SelectedIndexChanged += (_, _) => UpdateButtons();
+        }
+        catch (Exception e)
+        {
+            Status(e.Message, Edit);
+        }
+    }
+
+    private void SaveLogin()
+    {
+        if (projects.SelectedItem is not RuntimeProject { User: { } user } p)
+            return;
+        using var dialog = new LoginDialog(p.Project, user);
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+        try
+        {
+            CredentialStore.Write(p.Project, user, dialog.Password);
+            Status($"Contraseña de {p.Project}/{user} guardada en el Administrador de credenciales de Windows.", On);
+            var index = projects.SelectedIndex;
+            LoadProjects();
+            projects.SelectedIndex = index;
+        }
+        catch (Exception e)
+        {
+            Status(e.Message, Edit);
+        }
+    }
+
+    private async Task LaunchAsync()
+    {
+        if (projects.SelectedItem is not RuntimeProject p)
+            return;
+        var wanted = string.IsNullOrWhiteSpace(mdb.Text) ? null : mdb.Text.Trim();
+        await RunAsync($"Abriendo {p.Name} en segundo plano…", async () =>
+        {
+            var launcher = new SessionLauncher(RuntimeFolder.Require(store), names);
+            var result = await launcher.StartAsync(p.Name, wanted, ct => control.ListAsync(ct), SessionLauncher.DefaultTimeout,
+                seconds => BeginInvoke(() => Status($"Abriendo {p.Name}: esperando a E3D ({seconds} s)…", Muted)),
+                CancellationToken.None);
+            Status(result.Message, result.Session is null ? Edit : On);
+        });
+    }
+
+    private void Status(string text, Color color)
+    {
+        status.Text = text;
+        status.ForeColor = color;
+    }
+}
+
+internal sealed class LoginDialog : Form
+{
+    private readonly TextBox password = new() { UseSystemPasswordChar = true, Width = 260 };
+
+    public string Password => password.Text;
+
+    public LoginDialog(string project, string user)
+    {
+        Text = "Contraseña de E3D";
+        Font = new Font("Segoe UI", 9.5f);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        StartPosition = FormStartPosition.CenterParent;
+        MaximizeBox = MinimizeBox = false;
+        ClientSize = new Size(320, 150);
+        var label = new Label
+        {
+            Text = $"Proyecto {project}, usuario {user}.\nSe guarda en el Administrador de credenciales de Windows, nunca en un fichero.",
+            Location = new Point(16, 12), Size = new Size(290, 50),
+        };
+        password.Location = new Point(16, 68);
+        var ok = new Button { Text = "Guardar", DialogResult = DialogResult.OK, Location = new Point(140, 108), Width = 80 };
+        var cancel = new Button { Text = "Cancelar", DialogResult = DialogResult.Cancel, Location = new Point(226, 108), Width = 80 };
+        Controls.AddRange([label, password, ok, cancel]);
+        AcceptButton = ok;
+        CancelButton = cancel;
+    }
+}
