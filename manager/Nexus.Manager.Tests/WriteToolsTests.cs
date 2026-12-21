@@ -354,4 +354,17 @@ public sealed class WriteToolsTests : IAsyncLifetime
             Assert.True(session.HasDefaultValue, method.Name);
         }
     }
+
+    [Fact]
+    public void The_guides_point_to_the_manager_window_not_to_the_python_setup()
+    {
+        Assert.Contains("Edición", NexusResources.GuideSafety());
+        Assert.Contains("Permisos", NexusResources.GuideSafety());
+        foreach (var text in new[] { NexusResources.GuideSafety(), NexusResources.GuidePml() })
+        {
+            Assert.DoesNotContain("start_e3d", text);
+            Assert.DoesNotContain("NEXUS_WRITABLE", text);
+            Assert.DoesNotContain("Python", text);
+        }
+    }
 }
