@@ -3,7 +3,8 @@ using Nexus.Manager.Registry;
 
 namespace Nexus.Manager.Sessions;
 
-/// <summary>What list_sessions, nexus://sessions and <c>nexus sessions</c> show of a session (never its token).</summary>
+/// <summary>What list_sessions, nexus://sessions and <c>nexus sessions</c> show of a session (never its token).
+/// <c>enabled</c> false: Nexus is loaded in that E3D but off (no port); only the person can turn it on.</summary>
 public static class SessionView
 {
     public static JsonObject ToJson(Session s, DateTimeOffset now, string? activeId) => new()
@@ -13,6 +14,7 @@ public static class SessionView
         ["mdb"] = s.Mdb,
         ["module"] = s.Module,
         ["user"] = s.User,
+        ["enabled"] = s.Enabled,
         ["port"] = s.Port,
         ["graphical"] = s.Graphical,
         ["writable"] = s.Writable,

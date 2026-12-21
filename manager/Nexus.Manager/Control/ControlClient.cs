@@ -1,17 +1,47 @@
 using System.IO.Pipes;
 using System.Text.Json;
+using Nexus.Manager.Commands;
 using Nexus.Manager.Pipes;
 using Nexus.Manager.Registry;
 
 namespace Nexus.Manager.Control;
 
-/// <summary>Asks the owner Manager, over its control pipe, for the live sessions.</summary>
+/// <summary>Talks to the owner Manager over its control pipe.</summary>
 public sealed class ControlClient(PipeNames names)
 {
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(2);
 
+    /// <summary>How long a command may take in the owner: its own timeout plus a margin.</summary>
+    private static readonly TimeSpan CommandTimeout = AddInConnections.DefaultTimeout + TimeSpan.FromSeconds(5);
+
     /// <summary>The owner's live sessions, or null when no Manager answers on the control pipe.</summary>
     public async Task<IReadOnlyList<Session>?> ListAsync(CancellationToken ct = default)
+    {
+        var response = await AskAsync(new ControlRequest("list"), ConnectTimeout, ct);
+        if (response?.Error is { } error)
+            throw new InvalidOperationException($"Nexus Manager: {error}");
+        return response is null ? null : response.Sessions ?? [];
+    }
+
+    /// <summary>Has the owner send a command to a session; null when no Manager answers.</summary>
+    public async Task<CommandResult?> CommandAsync(string sessionId, string command, bool? writable, CancellationToken ct = default)
+    {
+        var response = await AskAsync(new ControlRequest("command", sessionId, command, writable), CommandTimeout, ct);
+        if (response is null)
+            return null;
+        return response.Result ?? CommandResult.Fail(response.Error ?? "The Manager gave no result.");
+    }
+
+    /// <summary>A one-time link to the owner's Manager window; null when no Manager answers.</summary>
+    public async Task<string?> UiLinkAsync(CancellationToken ct = default)
+    {
+        var response = await AskAsync(new ControlRequest("uiLink"), ConnectTimeout, ct);
+        if (response?.Error is { } error)
+            throw new InvalidOperationException($"Nexus Manager: {error}");
+        return response?.Url;
+    }
+
+    private async Task<ControlResponse?> AskAsync(ControlRequest request, TimeSpan answerTimeout, CancellationToken ct)
     {
         await using var pipe = new NamedPipeClientStream(".", names.Control, PipeDirection.InOut,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -19,14 +49,15 @@ public sealed class ControlClient(PipeNames names)
         {
             await pipe.ConnectAsync(ConnectTimeout, ct);
             var connection = new LineConnection(pipe);
-            await connection.WriteAsync(new ControlRequest("list"), ct);
-            var line = await connection.ReadLineAsync(ct);
-            if (line is null)
-                return null;
-            var response = JsonSerializer.Deserialize<ControlResponse>(line, Json.Options);
-            if (response?.Error is { } error)
-                throw new InvalidOperationException($"Nexus Manager: {error}");
-            return response?.Sessions ?? [];
+            await connection.WriteAsync(request, ct);
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            wait.CancelAfter(answerTimeout);
+            var line = await connection.ReadLineAsync(wait.Token);
+            return line is null ? null : JsonSerializer.Deserialize<ControlResponse>(line, Json.Options);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return null;
         }
         catch (Exception e) when (e is TimeoutException or IOException or JsonException)
         {

@@ -27,7 +27,7 @@ public static class ProjectCommand
                 output.WriteLine($"Removed project '{name}'.");
                 return 0;
             default:
-                error.WriteLine("Usage: nexus project list | add <name> [--option value ...] | remove <name>");
+                error.WriteLine("Usage: nexus project list | add <name> [--option value ...] [--auto-enable] | remove <name>");
                 return 1;
         }
     }
@@ -35,12 +35,19 @@ public static class ProjectCommand
     private static int Add(string name, string[] rest, ConfigStore store, TextWriter output, TextWriter error)
     {
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var autoEnable = false;
         for (var i = 0; i < rest.Length; i += 2)
         {
+            if (rest[i].Equals("--auto-enable", StringComparison.OrdinalIgnoreCase))
+            {
+                autoEnable = true;
+                i--; // a flag without value
+                continue;
+            }
             var key = rest[i].StartsWith("--") ? rest[i][2..] : null;
             if (key is null || !Options.Contains(key, StringComparer.OrdinalIgnoreCase) || i + 1 >= rest.Length)
             {
-                error.WriteLine($"Unexpected '{rest[i]}'. Options: {string.Join(" ", Options.Select(o => "--" + o))} (each with a value).");
+                error.WriteLine($"Unexpected '{rest[i]}'. Options: {string.Join(" ", Options.Select(o => "--" + o))} (each with a value), --auto-enable.");
                 return 1;
             }
             values[key] = rest[i + 1];
@@ -58,6 +65,7 @@ public static class ProjectCommand
             Auth = values.GetValueOrDefault("auth"),
             Init = values.GetValueOrDefault("init"),
             Mon = values.GetValueOrDefault("mon"),
+            AutoEnable = autoEnable,
         };
         var config = store.Load();
         var replaced = config.Projects.ContainsKey(name);
@@ -75,10 +83,11 @@ public static class ProjectCommand
             return;
         }
         Table.Write(output,
-            ["NAME", "PRODUCT", "PROJECT", "MDB", "MODULE", "USER", "AUTH"],
+            ["NAME", "PRODUCT", "PROJECT", "MDB", "MODULE", "USER", "AUTH", "AUTO-ENABLE"],
             config.Projects.Select(p => new[]
             {
                 p.Key, p.Value.Product, p.Value.Project, p.Value.Mdb ?? "", p.Value.Module, p.Value.User ?? "", p.Value.Auth ?? "",
+                p.Value.AutoEnable ? "yes" : "no",
             }));
     }
 }

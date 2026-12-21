@@ -23,6 +23,21 @@ public sealed record PipeMessage
     public string? AddinVersion { get; init; }
     public string? Message { get; init; }
 
+    /// <summary>v2, register / update: whether the add-in's HTTP listener runs. Absent from v1 add-ins.</summary>
+    public bool? Enabled { get; init; }
+
+    /// <summary>v2, command / result: correlation id.</summary>
+    public string? Id { get; init; }
+
+    /// <summary>v2, command: enable, disable, setWritable or panelLink.</summary>
+    public string? Command { get; init; }
+
+    /// <summary>v2, result.</summary>
+    public bool? Ok { get; init; }
+
+    /// <summary>v2, result of panelLink.</summary>
+    public string? Url { get; init; }
+
     public static PipeMessage Ack(string sessionId) => new() { Type = "ack", SessionId = sessionId };
 
     public static PipeMessage Error(string message) => new() { Type = "error", Message = message };

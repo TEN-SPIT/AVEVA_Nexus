@@ -46,7 +46,7 @@ public sealed partial class NexusOperations(NexusClient client, TimeProvider tim
     private async Task<(bool Found, JsonNode? Data)> TryRouteAsync(Session session, HttpMethod method, string path,
         IEnumerable<KeyValuePair<string, string?>>? query, JsonNode? body, CancellationToken ct)
     {
-        var key = (session.BaseUrl, path);
+        var key = (session.BaseUrl ?? "", path);
         if (missingRoutes.TryGetValue(key, out var since) && time.GetUtcNow() - since < Recheck)
             return (false, null);
         try

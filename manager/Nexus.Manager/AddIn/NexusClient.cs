@@ -35,6 +35,8 @@ public sealed class NexusClient : IDisposable
         Session session, HttpMethod method, string path, IEnumerable<KeyValuePair<string, string?>>? query = null,
         JsonNode? body = null, CancellationToken ct = default)
     {
+        if (!session.Enabled || session.BaseUrl is null)
+            throw new NexusException(Sessions.SessionSelector.OffMessage(session));
         var http = clients.GetOrAdd(session.BaseUrl, Create);
         HttpResponseMessage response;
         for (var attempt = 1; ; attempt++)

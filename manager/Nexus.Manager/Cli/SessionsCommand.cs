@@ -20,10 +20,10 @@ public static class SessionsCommand
         }
         var now = DateTimeOffset.UtcNow;
         Table.Write(output,
-            ["ID", "PROJECT", "MODULE", "MDB", "USER", "PORT", "MODE", "WRITABLE", "AGE"],
+            ["ID", "PROJECT", "MODULE", "MDB", "USER", "NEXUS", "PORT", "MODE", "WRITABLE", "AGE"],
             sessions.Select(s => new[]
             {
-                s.SessionId, s.Project ?? "", s.Module ?? "", s.Mdb ?? "", s.User ?? "", s.Port.ToString(),
+                s.SessionId, s.Project ?? "", s.Module ?? "", s.Mdb ?? "", s.User ?? "", s.Enabled ? "on" : "off", s.Port?.ToString() ?? "",
                 s.Graphical ? "graphical" : "tty", s.Writable ? "yes" : "no", SessionView.Age(now - s.RegisteredAt),
             }));
         return 0;
