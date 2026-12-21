@@ -25,6 +25,9 @@ $newtonsoft = if ($env:NEXUS_NEWTONSOFT) { $env:NEXUS_NEWTONSOFT } else { Join-P
 New-Item -ItemType Directory -Force $Out | Out-Null
 
 $files = Get-ChildItem $src -Recurse -Filter *.cs | Where-Object { $_.FullName -notmatch '\\(obj|bin)\\' } | ForEach-Object { '"' + $_.FullName + '"' }
+# Pipe protocol shared with the Nexus Manager, compiled into the add-in as source.
+$contracts = Join-Path $repo 'src\Nexus.Contracts'
+$files = @($files) + (Get-ChildItem $contracts -Recurse -Filter *.cs | Where-Object { $_.FullName -notmatch '\\(obj|bin)\\' } | ForEach-Object { '"' + $_.FullName + '"' })
 
 # Version stamp: VERSION file + git commit, shown by GET /api/Health ("1.1.0+abc1234", "-dirty" with uncommitted changes).
 $version = (Get-Content (Join-Path $repo 'VERSION') -TotalCount 1).Trim()
