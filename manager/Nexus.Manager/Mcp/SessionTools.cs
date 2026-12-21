@@ -15,10 +15,12 @@ public sealed class SessionTools(ISessionSource sessions, SessionSelector select
 
     [McpServerTool(Name = "list_sessions", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("""
-        List the E3D sessions registered with the Nexus Manager: id, project, mdb, module, user, port, graphical,
-        writable, age, and active (the session tool calls go to when they pass no `session`).
+        List the E3D sessions registered with the Nexus Manager: id, project, mdb, module, user, enabled, port,
+        graphical, writable, age, and active (the session tool calls go to when they pass no `session`).
 
         Call this first when several E3D are open, then use_session or pass `session` to the other tools.
+        `enabled: false` means Nexus is loaded in that E3D but turned off (no port): tool calls to it fail. Only the
+        person can turn it on, from the Manager window (`nexus ui`); ask them to, there is no tool for it.
         """)]
     public async Task<JsonArray> ListSessions(CancellationToken ct) =>
         SessionView.ToJson(await sessions.ListAsync(ct), time.GetUtcNow(), selector.ActiveId);

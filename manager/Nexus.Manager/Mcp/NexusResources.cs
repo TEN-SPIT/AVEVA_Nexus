@@ -8,7 +8,7 @@ namespace Nexus.Manager.Mcp;
 public sealed class NexusResources(ISessionSource sessions, SessionSelector selector, TimeProvider time)
 {
     [McpServerResource(UriTemplate = "nexus://sessions", Name = "sessions", MimeType = "application/json")]
-    [Description("E3D sessions registered with the Nexus Manager: id, project, mdb, module, user, port, mode, active flag.")]
+    [Description("E3D sessions registered with the Nexus Manager: id, project, mdb, module, user, enabled, port, mode, active flag.")]
     public async Task<string> Sessions(CancellationToken ct) =>
         SessionView.ToJson(await sessions.ListAsync(ct), time.GetUtcNow(), selector.ActiveId).ToJsonString();
 
