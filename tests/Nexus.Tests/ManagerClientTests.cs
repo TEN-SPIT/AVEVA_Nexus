@@ -99,7 +99,8 @@ namespace Nexus.Tests
         }
 
         static ManagerClient NewClient(string pipe, Session session, Func<Stream> connect = null,
-            Func<RegisterMessage> register = null, Action<bool> setEnabled = null)
+            Func<RegisterMessage> register = null, Action<bool> setEnabled = null, Func<ManagerClient.SessionState> readState = null,
+            Action<bool> setWritable = null, bool quickListener = false)
         {
             return new ManagerClient("sid-1", new ManagerClient.Options
             {
@@ -109,12 +110,18 @@ namespace Nexus.Tests
                     SessionId = "sid-1", Pid = 42, Port = 5555, BaseUrl = "http://localhost:5555/",
                     Module = session.Module, Mdb = session.Mdb, Writable = session.Writable,
                 }),
-                ReadState = () => new ManagerClient.SessionState
+                ReadState = readState ?? (() => new ManagerClient.SessionState
                 {
                     Module = session.Module, Mdb = session.Mdb, Writable = session.Writable, Enabled = session.Enabled,
                     Port = session.Enabled ? 5555 : 0, BaseUrl = session.Enabled ? "http://localhost:5555/" : null,
+                }),
+                ReadListener = !quickListener ? (Func<ManagerClient.SessionState>)null : () => new ManagerClient.SessionState
+                {
+                    Writable = session.Writable, Enabled = session.Enabled,
+                    Port = session.Enabled ? 5555 : 0, BaseUrl = session.Enabled ? "http://localhost:5555/" : null,
                 },
                 SetEnabled = setEnabled,
+                SetWritable = setWritable,
                 HeartbeatMs = 100,
                 ReconnectMs = 100,
             });
@@ -301,6 +308,56 @@ namespace Nexus.Tests
                         manager.Send(ManagerClient.Serialize(new EnableMessage { SessionId = "sid-1" }));
                         up = manager.NextOf("update");
                         Check.True(up != null && (bool)up["enabled"] && (int)up["port"] == 5555, "reported on, with its port");
+                    }
+                    finally { client.Stop(); }
+                }
+            });
+
+            Program.Run("ManagerClient_reports_a_switch_at_once_while_E3D_is_slow_to_answer", () =>
+            {
+                string name = NewPipeName();
+                var session = new Session();
+                var e3d = new ManualResetEvent(false);   // E3D does not answer until the end of the test
+                using (var manager = new FakeManager(name))
+                {
+                    ManagerClient client = NewClient(name, session, setEnabled: on => session.Enabled = on,
+                        readState: () => { e3d.WaitOne(); return null; }, quickListener: true);
+                    client.Start();
+                    try
+                    {
+                        Check.True(manager.WaitForClient(), "connected");
+                        Check.True(manager.NextOf("register") != null, "register");
+                        Thread.Sleep(300);   // a heartbeat started the slow read
+                        manager.Send(ManagerClient.Serialize(new DisableMessage { SessionId = "sid-1" }));
+                        JObject up = manager.NextOf("update", 1500);
+                        Check.True(up != null && !(bool)up["enabled"], "off reported without waiting for E3D");
+                        Check.Equal("Design", up == null ? null : (string)up["module"], "last known module kept");
+                        manager.Send(ManagerClient.Serialize(new EnableMessage { SessionId = "sid-1" }));
+                        up = manager.NextOf("update", 1500);
+                        Check.True(up != null && (bool)up["enabled"], "on again, reported at once");
+                    }
+                    finally { e3d.Set(); client.Stop(); }
+                }
+            });
+
+            Program.Run("ManagerClient_sets_edit_or_read_only_when_the_manager_asks_and_reports_it", () =>
+            {
+                string name = NewPipeName();
+                var session = new Session();
+                using (var manager = new FakeManager(name))
+                {
+                    ManagerClient client = NewClient(name, session, setWritable: w => session.Writable = w, quickListener: true);
+                    client.Start();
+                    try
+                    {
+                        Check.True(manager.WaitForClient(), "connected");
+                        Check.True(manager.NextOf("register") != null, "register");
+                        manager.Send(ManagerClient.Serialize(new AccessMessage { SessionId = "sid-1", Writable = true }));
+                        JObject up = manager.NextOf("update");
+                        Check.True(up != null && (bool)up["writable"], "reported writable");
+                        manager.Send(ManagerClient.Serialize(new AccessMessage { SessionId = "sid-1", Writable = false }));
+                        up = manager.NextOf("update");
+                        Check.True(up != null && !(bool)up["writable"], "reported read-only");
                     }
                     finally { client.Stop(); }
                 }
@@ -642,6 +699,12 @@ namespace Nexus.Tests
                 Check.True(!AutoStartPolicy.Decide(Env("NEXUS_AUTOSTART", "0", "NEXUS_PORT", "5001"), n => true).Start,
                     "NEXUS_AUTOSTART=0 wins over NEXUS_PORT and the manager");
                 Check.True(AutoStartPolicy.Decide(Env("NEXUS_AUTOSTART", "1"), n => true).Start, "NEXUS_AUTOSTART=1");
+                Check.True(!AutoStartPolicy.Decide(Env(), n => true, resident: true).Start,
+                    "graphical: waits for the person even with the manager running");
+                Check.True(AutoStartPolicy.Decide(Env("NEXUS_AUTOSTART", "1"), n => true, resident: true).Start,
+                    "graphical with NEXUS_AUTOSTART=1");
+                Check.True(AutoStartPolicy.Decide(Env("NEXUS_PORT", "5001"), n => false, resident: true).Start,
+                    "graphical with NEXUS_PORT");
             });
         }
     }

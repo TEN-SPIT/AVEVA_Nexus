@@ -19,10 +19,15 @@ namespace AVEVA_Nexus.Config
             public string Reason;
         }
 
-        public static Decision Decide(Func<string, string> environment, Func<string, bool> pipeExists)
+        // resident: a graphical E3D loaded the add-in. Nexus then waits for the person to switch it on from the Nexus
+        // program, unless NEXUS_PORT or NEXUS_AUTOSTART=1 asks for it.
+        public static Decision Decide(Func<string, string> environment, Func<string, bool> pipeExists, bool resident = false)
         {
-            if ((environment(ManagerProtocol.AutoStartVariable) ?? "").Trim() == "0")
+            string auto = (environment(ManagerProtocol.AutoStartVariable) ?? "").Trim();
+            if (auto == "0")
                 return new Decision { Start = false, Reason = ManagerProtocol.AutoStartVariable + "=0" };
+            if (resident && auto != "1" && string.IsNullOrWhiteSpace(environment("NEXUS_PORT")))
+                return new Decision { Start = false, Reason = "waits to be switched on from the Nexus program" };
 
             string port = environment("NEXUS_PORT");
             if (!string.IsNullOrWhiteSpace(port))

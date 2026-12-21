@@ -18,13 +18,19 @@ public static class CommandLine
           sessions                    list the open E3D sessions, and whether Nexus is on in each
           enable [session]            switch Nexus on in an open E3D session (id, start of the id, or PROJECT/MODULE)
           disable [session]           switch Nexus off in it; E3D stays open
+          edit [session]              let Claude change the model of that session (live); saving still asks save_work
+          readonly [session]          Claude may only read that session (the default)
+          projects                    the projects the runtime can start, and whether their login is stored
+          login <name>                store the E3D password of a project in the Windows Credential Manager
+          start <name> [--mdb NAME]   open a background E3D (read-only) and wait until it registers
+          runtime [folder]            show or set the Nexus runtime folder (the one with Start-Nexus.ps1)
           project list                list the configured projects
           project add <name> [options]
                                       add or replace a project: --project --mdb --module --module3d --user
                                       --auth --product --init --mon
           project remove <name>       remove a project
 
-        Environment: NEXUS_MANAGER_PIPE (pipe name, default nexus-manager), NEXUS_CONFIG (config file),
+        Environment: NEXUS_MANAGER_PIPE (pipe name, default nexus-manager), NEXUS_CONFIG (config file), NEXUS_RUNTIME,
         NEXUS_LOG_LEVEL (stderr log level, default Information).
         """;
 
@@ -40,9 +46,17 @@ public static class CommandLine
                 return await ServeAsync(names);
             case "sessions":
                 return await SessionsCommand.RunAsync(new ControlClient(names), Console.Out, Console.Error);
-            case "enable" or "disable":
-                return await SessionsCommand.SwitchAsync(new ControlClient(names), args[0] == "enable",
+            case "enable" or "disable" or "edit" or "readonly":
+                return await SessionsCommand.ChangeAsync(new ControlClient(names), args[0],
                     args.ElementAtOrDefault(1), Console.Out, Console.Error);
+            case "runtime":
+                return LaunchCommand.Runtime(args[1..], ConfigStore.FromEnvironment(), Console.Out, Console.Error);
+            case "projects":
+                return LaunchCommand.Projects(ConfigStore.FromEnvironment(), Console.Out, Console.Error);
+            case "login":
+                return LaunchCommand.Login(args[1..], ConfigStore.FromEnvironment(), Console.Out, Console.Error);
+            case "start":
+                return await LaunchCommand.StartAsync(args[1..], ConfigStore.FromEnvironment(), names, Console.Out, Console.Error);
             case "project":
                 return ProjectCommand.Run(args[1..], ConfigStore.FromEnvironment(), Console.Out, Console.Error);
             case null or "help" or "-h" or "--help":
@@ -62,6 +76,8 @@ public static class CommandLine
             .WithStdioServerTransport()
             .WithTools<SessionTools>()
             .WithTools<ElementTools>()
+            .WithTools<EditTools>()
+            .WithTools<LaunchTools>()
             .WithResources<NexusResources>();
         return builder.Build().RunAsync();
     }

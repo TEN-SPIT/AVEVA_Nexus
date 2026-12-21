@@ -59,6 +59,12 @@ namespace AVEVA_Nexus.Integration
             // Starts (true) or stops (false) the HTTP listener when the Manager asks; throws when it cannot.
             // Called on a thread-pool thread, one request at a time. Null: such requests are refused.
             public Action<bool> SetEnabled;
+            // Read-only (false) or edit (true), when the Manager asks; throws when it cannot. Same threading as
+            // SetEnabled. Null: such requests are refused.
+            public Action<bool> SetWritable;
+            // The part of the state that is known without asking E3D (listener on/off, port, read-only mode). When
+            // set, it is reported at once after every switch and heartbeat, even while a slow ReadState is running.
+            public Func<SessionState> ReadListener;
             public int HeartbeatMs = ManagerProtocol.HeartbeatSeconds * 1000;
             public int ReconnectMs = ManagerProtocol.ReconnectSeconds * 1000;
         }
@@ -243,6 +249,7 @@ namespace AVEVA_Nexus.Integration
 
         void StartRefresh()
         {
+            ReportListener();
             Func<SessionState> read = _options.ReadState;
             if (read == null) return;
             if (Interlocked.CompareExchange(ref _refreshing, 1, 0) != 0) return;   // the previous read is still running
@@ -276,6 +283,27 @@ namespace AVEVA_Nexus.Integration
             }
         }
 
+        // Sends the listener's state now if it changed. Module and MDB are the last known ones.
+        void ReportListener()
+        {
+            Func<SessionState> quick = _options.ReadListener;
+            if (quick == null) return;
+            try
+            {
+                SessionState state = quick();
+                if (state == null) return;
+                lock (_write)
+                {
+                    if (_last == null) return;
+                    state.Module = _last.Module;
+                    state.Mdb = _last.Mdb;
+                    if (state.SameAs(_last)) return;
+                    if (Send(UpdateOf(state, null), false)) _last = state;
+                }
+            }
+            catch (Exception ex) { Log(ex); }
+        }
+
         UpdateMessage UpdateOf(SessionState state, string error)
         {
             return new UpdateMessage
@@ -294,15 +322,25 @@ namespace AVEVA_Nexus.Integration
         // Off the reader thread: starting the listener waits for E3D, and the pipe must keep being read meanwhile.
         void OnSetEnabled(bool enabled)
         {
+            OnRequest(_options.SetEnabled, enabled, "this add-in cannot switch Nexus on or off");
+        }
+
+        void OnSetWritable(bool writable)
+        {
+            OnRequest(_options.SetWritable, writable, "this add-in cannot change the edit permission");
+        }
+
+        // One request at a time; a failure is reported in an update with its reason.
+        void OnRequest(Action<bool> action, bool value, string unsupported)
+        {
             Task.Run(() =>
             {
                 lock (_enabling)
                 {
                     try
                     {
-                        Action<bool> set = _options.SetEnabled;
-                        if (set == null) throw new InvalidOperationException("this add-in cannot switch Nexus on or off");
-                        set(enabled);
+                        if (action == null) throw new InvalidOperationException(unsupported);
+                        action(value);
                     }
                     catch (Exception ex)
                     {
@@ -413,6 +451,10 @@ namespace AVEVA_Nexus.Integration
                 else if (type == ManagerMessageTypes.Enable || type == ManagerMessageTypes.Disable)
                 {
                     if ((string)message["sessionId"] == _sessionId) OnSetEnabled(type == ManagerMessageTypes.Enable);
+                }
+                else if (type == ManagerMessageTypes.Access)
+                {
+                    if ((string)message["sessionId"] == _sessionId) OnSetWritable((bool?)message["writable"] == true);
                 }
             }
             catch (Exception ex) { Note("Nexus Manager sent an unreadable line (" + ex.Message + ")"); }
@@ -548,13 +590,14 @@ namespace AVEVA_Nexus.Integration
         // Address of the running listener, or null when it is off.
         static Func<string> _runningPrefix = () => null;
         static Action<bool> _setEnabled;
+        static Action<bool> _setWritable;
 
         public static ManagerClient Current { get { return Volatile.Read(ref _current); } }
 
         // Called by HostConfig.Start() once the listener runs, and by the add-in when E3D loads it (resident). A
         // second call only reports the new state (listener on, address). Never throws.
         public static void StartForHost(Func<string> runningPrefix, Action<bool> setEnabled, bool graphical,
-            string addinVersion, bool resident = false)
+            string addinVersion, bool resident = false, Action<bool> setWritable = null)
         {
             try
             {
@@ -562,6 +605,7 @@ namespace AVEVA_Nexus.Integration
                 {
                     _runningPrefix = runningPrefix;
                     _setEnabled = setEnabled;
+                    if (setWritable != null) _setWritable = setWritable;
                     if (resident) _resident = true;
                     if (_current != null) { _current.RequestRefresh(); return; }
                     Func<string, string> environment = Environment.GetEnvironmentVariable;
@@ -577,7 +621,14 @@ namespace AVEVA_Nexus.Integration
                                 pid, prefix, graphical, () => !ReadOnlyMode.IsOn, addinVersion, prefix != null);
                         },
                         ReadState = ReadHostState,
+                        ReadListener = ListenerState,
                         SetEnabled = on => _setEnabled(on),
+                        SetWritable = w =>
+                        {
+                            Action<bool> set = _setWritable;
+                            if (set == null) throw new InvalidOperationException("this add-in cannot change the edit permission");
+                            set(w);
+                        },
                     });
                     Volatile.Write(ref _current, client);
                     client.Start();
@@ -614,26 +665,38 @@ namespace AVEVA_Nexus.Integration
 
         // Does not ask E3D while the gate is busy or stuck (a heartbeat-driven read must not queue behind real work);
         // the listener's state is known without E3D and is always reported.
+        // The listener's state is read after E3D, so a slow read never reports a switch made meanwhile as undone.
         static SessionState ReadHostState()
         {
+            string module = null, mdb = null;
+            GateState gate = AvevaGate.State();
+            if (!gate.Busy && !gate.Stuck)
+            {
+                try
+                {
+                    SessionInfo info = new SessionService().Info();
+                    module = info.Module;
+                    mdb = info.Mdb;
+                }
+                catch (Exception) { /* E3D did not answer now: keep the last module and MDB */ }
+            }
+            SessionState state = ListenerState();
+            state.Module = module;
+            state.Mdb = mdb;
+            return state;
+        }
+
+        // Known without E3D.
+        static SessionState ListenerState()
+        {
             string prefix = _runningPrefix();
-            var state = new SessionState
+            return new SessionState
             {
                 Writable = !ReadOnlyMode.IsOn,
                 Enabled = prefix != null,
                 Port = prefix == null ? 0 : RequestGuards.PortOfPrefix(prefix),
                 BaseUrl = prefix == null ? null : PortSelection.BaseUrlOf(prefix),
             };
-            GateState gate = AvevaGate.State();
-            if (gate.Busy || gate.Stuck) return state;
-            try
-            {
-                SessionInfo info = new SessionService().Info();
-                state.Module = info.Module;
-                state.Mdb = info.Mdb;
-            }
-            catch (Exception) { /* E3D did not answer now: keep the last module and MDB */ }
-            return state;
         }
     }
 }

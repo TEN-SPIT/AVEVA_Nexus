@@ -99,6 +99,17 @@ namespace Nexus.Contracts
         public string SessionId { get; set; }
     }
 
+    // Manager -> add-in: read-only (false) or edit (true) for this session. Edit makes PML runs allowed and opens every
+    // database of the MDB that E3D does not hold read-only (CATA stays value-only); read-only closes them again.
+    // Only a person sends it, from the Nexus program or `nexus edit|readonly`: no MCP tool does.
+    public class AccessMessage : ManagerMessage
+    {
+        public AccessMessage() : base(ManagerMessageTypes.Access) { }
+
+        public string SessionId { get; set; }
+        public bool Writable { get; set; }
+    }
+
     // Manager -> add-in, a message was rejected.
     public class ErrorMessage : ManagerMessage
     {

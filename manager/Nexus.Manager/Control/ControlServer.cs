@@ -30,6 +30,8 @@ public sealed class ControlServer(SessionRegistry registry)
                 "list" => new ControlResponse(registry.Live()),
                 "enable" or "disable" => new ControlResponse(
                     [await registry.SwitchAsync(request.SessionId ?? "", request.Op == "enable", SwitchTimeout, ct)]),
+                "edit" or "readonly" => new ControlResponse(
+                    [await registry.SetAccessAsync(request.SessionId ?? "", request.Op == "edit", SwitchTimeout, ct)]),
                 var op => new ControlResponse(Error: $"Unknown op '{op}'."),
             };
         }

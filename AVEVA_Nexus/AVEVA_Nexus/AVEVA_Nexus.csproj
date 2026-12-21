@@ -143,6 +143,8 @@
     <Compile Include="Controllers\MonitorController.cs" />
     <Compile Include="Guard\GuardStartup.cs" />
     <Compile Include="Guard\HostConfigGuard.cs" />
+    <Compile Include="Guard\SessionAccess.cs" />
+    <Compile Include="Addin\MainWindow.cs" />
     <Compile Include="Services\GuardService.cs" />
     <Compile Include="Services\MonitorService.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />

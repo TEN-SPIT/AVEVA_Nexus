@@ -18,6 +18,10 @@ public sealed class ControlClient(PipeNames names)
     public async Task<Session?> SwitchAsync(string sessionId, bool on, CancellationToken ct = default) =>
         (await AskAsync(new ControlRequest(on ? "enable" : "disable", sessionId), ct))?.SingleOrDefault();
 
+    /// <summary>Edit (true) or read-only (false) in that session; null when no Manager answers. Throws with the reason.</summary>
+    public async Task<Session?> SetAccessAsync(string sessionId, bool writable, CancellationToken ct = default) =>
+        (await AskAsync(new ControlRequest(writable ? "edit" : "readonly", sessionId), ct))?.SingleOrDefault();
+
     private async Task<IReadOnlyList<Session>?> AskAsync(ControlRequest request, CancellationToken ct)
     {
         await using var pipe = new NamedPipeClientStream(".", names.Control, PipeDirection.InOut,

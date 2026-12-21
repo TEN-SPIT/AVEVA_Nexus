@@ -63,9 +63,16 @@ namespace AVEVA_Nexus.Config
         {
             ManagerClient.StartForHost(
                 () => _host != null && _host.IsRunning ? SimpleHttpServer.Prefix : null,
-                on => { if (on) new HostConfig().Start(); else new HostConfig().Stop(); },
+                on =>
+                {
+                    if (on) { new HostConfig().Start(); return; }
+                    new HostConfig().Stop();
+                    // Switched off: it comes back read-only, the grants died with the stop anyway.
+                    ReadOnlyMode.SetWritable(false);
+                },
                 AvevaGate.Mode == "ui-thread",
-                AVEVA_Nexus.Models.HealthInfo.VersionOf(typeof(HostConfig).Assembly), resident);
+                AVEVA_Nexus.Models.HealthInfo.VersionOf(typeof(HostConfig).Assembly), resident,
+                writable => AVEVA_Nexus.Guard.SessionAccess.Set(Providers.Create(), writable));
         }
 
         // "ui-thread" (E3D calls run on the interface thread) or "direct" (on the request thread).

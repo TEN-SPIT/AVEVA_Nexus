@@ -43,7 +43,14 @@ public static class SessionsCommand
     }
 
     /// <summary><c>nexus enable|disable [session]</c>: the session may be left out when only one is open.</summary>
-    public static async Task<int> SwitchAsync(ControlClient control, bool on, string? key, TextWriter output, TextWriter error)
+    public static Task<int> SwitchAsync(ControlClient control, bool on, string? key, TextWriter output, TextWriter error) =>
+        ChangeAsync(control, on ? "enable" : "disable", key, output, error);
+
+    /// <summary>
+    /// <c>nexus enable|disable|edit|readonly [session]</c>. edit: Claude may change the model of that session (PML runs
+    /// and every writable database open); readonly: it may only read. Saving still goes only through save_work.
+    /// </summary>
+    public static async Task<int> ChangeAsync(ControlClient control, string verb, string? key, TextWriter output, TextWriter error)
     {
         try
         {
@@ -55,19 +62,24 @@ public static class SessionsCommand
             }
             if (string.IsNullOrWhiteSpace(key) && sessions.Count > 1)
             {
-                error.WriteLine($"Several sessions are open: say which one, e.g. nexus {(on ? "enable" : "disable")} {ShortId(sessions[0], sessions)}");
+                error.WriteLine($"Several sessions are open: say which one, e.g. nexus {verb} {ShortId(sessions[0], sessions)}");
                 Write(sessions, error);
                 return 1;
             }
             var target = string.IsNullOrWhiteSpace(key) && sessions.Count == 1
                 ? sessions[0]
                 : SessionSelector.Find(sessions, (key ?? "").Trim());
-            if (await control.SwitchAsync(target.SessionId, on) is not { } now)
+            var now = verb switch
+            {
+                "enable" or "disable" => await control.SwitchAsync(target.SessionId, verb == "enable"),
+                _ => await control.SetAccessAsync(target.SessionId, verb == "edit"),
+            };
+            if (now is null)
             {
                 error.WriteLine("The Nexus Manager did not answer; check with `nexus sessions`.");
                 return 1;
             }
-            output.WriteLine($"Nexus is {(now.Enabled ? $"on (port {now.Port})" : "off")} in {now.Label}, mdb {now.Mdb ?? "?"}.");
+            output.WriteLine(Describe(now));
             return 0;
         }
         catch (Exception e) when (e is McpException or InvalidOperationException)
@@ -76,6 +88,9 @@ public static class SessionsCommand
             return 1;
         }
     }
+
+    public static string Describe(Session s) =>
+        $"Nexus is {(s.Enabled ? $"on (port {s.Port}), {(s.Writable ? "edit" : "read-only")}" : "off")} in {s.Label}, mdb {s.Mdb ?? "?"}.";
 
     private const string NoManager =
         "No Nexus Manager is running (start one with `nexus serve`, or let Claude Code start `nexus mcp`).";

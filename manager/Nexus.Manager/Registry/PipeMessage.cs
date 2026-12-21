@@ -32,5 +32,9 @@ public sealed record PipeMessage
     public static PipeMessage Switch(string sessionId, bool on) =>
         new() { Type = on ? "enable" : "disable", SessionId = sessionId };
 
+    /// <summary>Asks the add-in for read-only (false) or edit (true). Only a person asks: no MCP tool sends it.</summary>
+    public static PipeMessage Access(string sessionId, bool writable) =>
+        new() { Type = "access", SessionId = sessionId, Writable = writable };
+
     public static PipeMessage Error(string message) => new() { Type = "error", Message = message };
 }

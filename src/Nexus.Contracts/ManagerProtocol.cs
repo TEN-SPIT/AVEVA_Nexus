@@ -28,5 +28,6 @@ namespace Nexus.Contracts
         public const string Error = "error";
         public const string Enable = "enable";
         public const string Disable = "disable";
+        public const string Access = "access";
     }
 }

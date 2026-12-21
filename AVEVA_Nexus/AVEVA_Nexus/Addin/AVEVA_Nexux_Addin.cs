@@ -24,9 +24,10 @@ namespace AVEVA_Nexus.Addin
         internal static Func<string, bool> PipeExists = AVEVA_Nexus.Integration.ManagerClient.PipeExists;
 
         // E3D loaded the add-in (it is listed in a <module>*Addins.xml). In a graphical session the session registers
-        // with the Nexus Manager and stays registered, with Nexus on or off; the Manager switches it (docs/manager).
-        // That waits for the interface thread to process messages: only then can E3D calls be sent to it, and the
-        // module is loaded. A headless (TTY) session never gets there: its start macro starts Nexus.
+        // with the Nexus Manager and stays registered, with Nexus on or off; the person switches it from the Nexus
+        // program (docs/manager). That waits until E3D's main window is up: before it, E3D is still loading its
+        // applications (and may be showing its own start-up messages), so it cannot answer yet. A headless (TTY)
+        // session never gets there: its start macro starts Nexus.
         private static void OnLoaded()
         {
             lock (_lock)
@@ -41,14 +42,28 @@ namespace AVEVA_Nexus.Addin
                     if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NEXUS_PORT"))) AutoStart();
                     return;
                 }
-                _whenPumping = new System.Windows.Forms.Timer { Interval = 3000 };
-                _whenPumping.Tick += (s, e) => OnPumping();
+                _loadedAt = DateTime.UtcNow;
+                _whenPumping = new System.Windows.Forms.Timer { Interval = 2000 };
+                _whenPumping.Tick += (s, e) => OnTick();
                 _whenPumping.Start();
             }
             catch (Exception ex)
             {
                 Console.WriteLine("AVEVA_Nexux_Addin load failed: " + ex.Message);
             }
+        }
+
+        private static DateTime _loadedAt;
+        // Registers anyway after this long, in case the main window is never recognised.
+        private static readonly TimeSpan MaxWait = TimeSpan.FromMinutes(5);
+
+        // On E3D's interface thread, every 2 s until the main window is up.
+        private static void OnTick()
+        {
+            bool ready;
+            try { ready = MainWindow.IsUp() || DateTime.UtcNow - _loadedAt > MaxWait; }
+            catch { ready = true; }
+            if (ready) OnPumping();
         }
 
         // On E3D's interface thread, once.
@@ -67,7 +82,7 @@ namespace AVEVA_Nexus.Addin
                         ?? new System.Windows.Forms.WindowsFormsSynchronizationContext());
                 }
                 AVEVA_Nexus.Config.HostConfig.ConnectManager(true);
-                AutoStart();
+                AutoStart(true);
             }
             catch (Exception ex)
             {
@@ -78,11 +93,11 @@ namespace AVEVA_Nexus.Addin
         // The HTTP gateway starts by itself (no PML macro needed) if NEXUS_PORT is set in the environment of the E3D
         // process (on that port) or if the Nexus Manager is running (on a free port). NEXUS_AUTOSTART=0 turns both off:
         // Nexus then stays off until the Manager, the panel or a macro starts it. See AutoStartPolicy.
-        private static void AutoStart()
+        private static void AutoStart(bool resident = false)
         {
             try
             {
-                var decision = AVEVA_Nexus.Config.AutoStartPolicy.Decide(Environment.GetEnvironmentVariable, PipeExists);
+                var decision = AVEVA_Nexus.Config.AutoStartPolicy.Decide(Environment.GetEnvironmentVariable, PipeExists, resident);
                 if (!decision.Start || AVEVA_Nexus.Config.HostConfig._host.IsRunning) return;
                 Console.WriteLine("AVEVA_Nexux_Addin autostart (" + decision.Reason + ")");
                 // null: no prefix chosen, the listener picks a free loopback port.

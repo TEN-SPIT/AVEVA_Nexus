@@ -135,6 +135,38 @@ public class RegistryTests
     }
 
     [Fact]
+    public async Task Access_asks_the_add_in_for_edit_and_waits_until_it_is_writable()
+    {
+        var sent = new List<PipeMessage>();
+        RegistrationHandler? linked = null;
+        linked = new RegistrationHandler(registry, (m, _) =>
+        {
+            sent.Add(m);
+            linked!.Handle($$"""{"type":"update","sessionId":"s1","enabled":true,"port":5123,"baseUrl":"http://localhost:5123","writable":{{(m.Writable == true ? "true" : "false")}}}""");
+            return Task.CompletedTask;
+        });
+        linked.Handle(Register.ReplaceLineEndings(""));
+
+        var session = await registry.SetAccessAsync("s1", true, TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.True(session.Writable);
+        Assert.Equal(PipeMessage.Access("s1", true), Assert.Single(sent));
+        session = await registry.SetAccessAsync("s1", false, TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.False(session.Writable);
+    }
+
+    [Fact]
+    public async Task Edit_is_refused_while_Nexus_is_off()
+    {
+        handler.Handle(Register);
+        handler.Handle("""{"type":"update","sessionId":"s1","enabled":false,"port":0}""");
+
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => registry.SetAccessAsync("s1", true, TimeSpan.FromSeconds(1), CancellationToken.None));
+        Assert.Contains("switch it on first", e.Message);
+    }
+
+    [Fact]
     public void Bye_drops_the_session()
     {
         handler.Handle(Register);
