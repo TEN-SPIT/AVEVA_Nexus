@@ -61,6 +61,7 @@ public static class CommandLine
             .WithStdioServerTransport()
             .WithTools<SessionTools>()
             .WithTools<ElementTools>()
+            .WithTools<WriteTools>()
             .WithResources<NexusResources>();
         return builder.Build().RunAsync();
     }
