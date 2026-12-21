@@ -33,6 +33,7 @@ public static class ManagerServices
         builder.Services.AddSingleton<SessionSelector>();
         builder.Services.AddSingleton<NexusClient>();
         builder.Services.AddSingleton<NexusOperations>();
+        builder.Services.AddSingleton<PmlOperations>();
         return builder;
     }
 }

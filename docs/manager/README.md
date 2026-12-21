@@ -130,8 +130,10 @@ for 15 s is left out of the list until its next heartbeat (a busy E3D comes back
 
 ## MCP tools and resources
 
-All read-only; every tool but `list_sessions` and `use_session` takes an optional `session`. Names, arguments,
-routes and output shapes are those of the Python server (`mcp/server.py`, `mcp/ops.py`).
+Every tool that talks to an add-in takes an optional `session`. Names, arguments, routes and output shapes are
+those of the Python server (`mcp/server.py`, `mcp/ops.py`, `mcp/pml_dev.py`).
+
+Read tools:
 
 | tool | arguments | add-in route |
 |---|---|---|
@@ -148,10 +150,28 @@ routes and output shapes are those of the Python server (`mcp/server.py`, `mcp/o
 | `element_tree` | `ref, depth=2, type, limit=500` | `GET /api/Element/Tree`, or a walk with Children |
 | `describe_element` | `ref` | Batch + AttributeList + Get |
 
+PML and save tools. The Manager forwards them; the add-in decides. `run_pml`, `pml_eval`, `call_pml_function` and
+`save_work` need the session in edit: in read-only the add-in answers 403 with how the person allows editing
+(*Permitir edición* or `nexus edit`), and that text reaches the model unchanged. The sandbox tools only touch the
+sandbox folder and work in read-only too. A request that changes something is sent once: a dropped connection
+is reported, never retried.
+
+| tool | arguments | add-in route |
+|---|---|---|
+| `run_pml` | `script, variables` | `POST /api/PML/Run` with `log: true` (plus `session`) |
+| `pml_eval` | `expressions` (max 20, one line each) | `POST /api/PML/Run`, then a second run that deletes the temporary `!!mcpEval…` variables |
+| `call_pml_function` | `name, args, returns=true` | `POST /api/PML/Run` (strings quoted as `\|...\|`), then the cleanup run when `returns` |
+| `save_work` | `db` | `POST /api/Work/Save` |
+| `save_pml` | `kind, name, content` | `POST /api/Sandbox/Save` |
+| `delete_pml` | `kind, name` | `POST /api/Sandbox/Delete` |
+| `list_pml` | — | `GET /api/Sandbox/List` (read-only) |
+
+Sessions: `list_projects`, `start_session(project, mdb)`, `stop_session(session)` (see the Nexus program above).
+
 Resources: `nexus://sessions` (the list of `list_sessions`) and `nexus://guide/pml` (the PML cheat-sheet).
 
-HTTP: one client per add-in URL, 5 s to connect, 60 s to answer, `X-Nexus-Token` when the add-in registered a
-token. A dropped connection is retried once (every route here only reads). The add-in's error text is returned
+HTTP: one client per add-in URL, 5 s to connect, 180 s to answer, `X-Nexus-Token` when the add-in registered a
+token. A dropped connection is retried once on the read routes, never on PML, Work/Save or Sandbox. The add-in's error text is returned
 to the model as is (`Nexus 400: Unknown element type 'FOO'`).
 
 ## Config file
@@ -183,8 +203,6 @@ any password: the file holds no secret.
 
 - **Phase 2, launch and stop**: `start_e3d` / `stop_e3d` through the Manager (setting `NEXUS_LAUNCH_ID`),
   `e3d_projects`, login from the Credential Manager. Projects are only stored for now.
-- **Phase 3, permissions**: write tools (`run_pml`, `pml_eval`, `call_pml_function`, `save_pml`, `save_work`,
-  sandbox) and who may grant writes. Until then they stay in the Python server.
 - `resolve_names` on an add-in without `/api/Element/Resolve` fails with a hint instead of falling back to PML
   as the Python server does (that fallback needs a writable session).
 - The Python server's prompts and the `nexus://session`, `nexus://projects`, `nexus://attributes/{type}` and
