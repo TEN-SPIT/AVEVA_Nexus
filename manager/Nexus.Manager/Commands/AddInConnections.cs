@@ -6,6 +6,8 @@ namespace Nexus.Manager.Commands;
 
 /// <summary>
 /// The writing side of one add-in pipe connection: sends <c>command</c> lines and matches each <c>result</c> by id.
+/// The command is queued on the connection (never written by the caller), so the timeout covers the write too: an
+/// add-in that stops reading fails the command at the timeout, and the connection's reader keeps reading meanwhile.
 /// </summary>
 public sealed class AddInConnection(LineConnection connection)
 {
@@ -21,11 +23,15 @@ public sealed class AddInConnection(LineConnection connection)
         pending[id] = answer;
         try
         {
-            await connection.WriteAsync(new PipeMessage
+            var written = connection.WriteAsync(new PipeMessage
             {
                 Type = "command", Id = id, Command = command,
                 Writable = command == CommandNames.SetWritable ? writable : null,
-            }, ct);
+            }, CancellationToken.None);
+            _ = written.ContinueWith(
+                t => answer.TrySetResult(CommandResult.Fail(
+                    $"The connection to the E3D session was lost: {t.Exception?.GetBaseException().Message}")),
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
             return await answer.Task.WaitAsync(timeout, ct);
         }
         catch (TimeoutException)

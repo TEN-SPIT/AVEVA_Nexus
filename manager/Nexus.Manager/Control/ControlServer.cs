@@ -12,11 +12,21 @@ namespace Nexus.Manager.Control;
 /// </summary>
 public sealed class ControlServer(SessionRegistry registry, AddInConnections? connections = null, Func<string>? uiLink = null)
 {
+    private static readonly TimeSpan FlushOnClose = TimeSpan.FromSeconds(2);
+
     public async Task ServeAsync(Stream stream, CancellationToken ct)
     {
         var connection = new LineConnection(stream);
-        while (await connection.ReadLineAsync(ct) is { } line)
-            await connection.WriteAsync(await AnswerAsync(line, ct), ct);
+        try
+        {
+            // The answer is queued, not awaited: reading never waits for the peer to read.
+            while (await connection.ReadLineAsync(ct) is { } line)
+                connection.Post(await AnswerAsync(line, ct));
+        }
+        finally
+        {
+            await connection.CompleteAsync(FlushOnClose);   // the last answer is written before the pipe closes
+        }
     }
 
     private async Task<ControlResponse> AnswerAsync(string line, CancellationToken ct)

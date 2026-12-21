@@ -48,11 +48,13 @@ public sealed class ControlClient(PipeNames names)
         try
         {
             await pipe.ConnectAsync(ConnectTimeout, ct);
-            var connection = new LineConnection(pipe);
-            await connection.WriteAsync(request, ct);
+            await using var connection = new LineConnection(pipe);
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
             wait.CancelAfter(answerTimeout);
+            // The write and the read share the answer timeout: an owner that does not read cannot hold us.
+            var written = connection.WriteAsync(request, wait.Token);
             var line = await connection.ReadLineAsync(wait.Token);
+            await written;
             return line is null ? null : JsonSerializer.Deserialize<ControlResponse>(line, Json.Options);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)

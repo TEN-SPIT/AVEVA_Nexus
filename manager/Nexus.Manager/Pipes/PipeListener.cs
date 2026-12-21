@@ -22,10 +22,17 @@ public sealed class PipeListener(string name, Func<Stream, CancellationToken, Ta
         }
     }
 
+    /// <summary>
+    /// In and out buffer of every server pipe (registration and control). Without one (0, the default) a Windows
+    /// pipe write completes only when the peer reads it; with one, a peer that is briefly busy does not hold the
+    /// writer. Reads and writes are independent anyway (<see cref="LineConnection"/>).
+    /// </summary>
+    public const int BufferSize = 64 * 1024;
+
     // CurrentUserOnly: only processes of the same Windows user can connect (and, on Windows, create instances).
     private static NamedPipeServerStream Create(string name, PipeOptions extra = PipeOptions.None) =>
         new(name, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | extra);
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | extra, BufferSize, BufferSize);
 
     public async Task RunAsync(NamedPipeServerStream? first, CancellationToken ct)
     {

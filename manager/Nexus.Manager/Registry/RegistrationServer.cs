@@ -32,8 +32,9 @@ public sealed class RegistrationServer(
             {
                 if (string.IsNullOrWhiteSpace(line))
                     continue;
+                // Queued, not awaited: this reader never waits for the add-in to read (protocol.md, deadlock).
                 if (handler.Handle(line) is { } reply)
-                    await connection.WriteAsync(reply, ct);
+                    connection.Post(reply);
                 foreach (var session in registered)
                     AfterRegister(session);
                 registered.Clear();
@@ -43,9 +44,12 @@ public sealed class RegistrationServer(
         {
             handler.Close();
             commands.Close();
+            await connection.CompleteAsync(FlushOnClose);
         }
     }
 
-    /// <summary>Runs after the ack was written. Must not wait for a command: the result comes on this reader.</summary>
+    private static readonly TimeSpan FlushOnClose = TimeSpan.FromSeconds(1);
+
+    /// <summary>Runs after the ack was queued (it is written first). Must not wait for a command: the result comes on this reader.</summary>
     private void AfterRegister(Session session) => autoEnabler?.Run(session, connections);
 }
