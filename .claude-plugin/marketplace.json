@@ -1,0 +1,14 @@
+{
+  "name": "aveva-nexus",
+  "description": "Nexus plugin for AVEVA E3D",
+  "owner": {
+    "name": "TEN-SPIT"
+  },
+  "plugins": [
+    {
+      "name": "nexus",
+      "source": "./plugin",
+      "description": "Nexus Manager MCP server and skills for live AVEVA E3D sessions"
+    }
+  ]
+}

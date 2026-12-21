@@ -1,0 +1,75 @@
+---
+name: nexus-sessions
+description: Pick and verify the AVEVA E3D session that Nexus tools act on. Use before the first Nexus call of a task, whenever the user names a project, MDB or module, when several E3D sessions are open, when a Nexus call fails with "no session", "ambiguous session", a 503 or "Undefined reference", or when results look empty for elements that should exist.
+---
+
+# Nexus sessions
+
+The Nexus Manager (`nexus`, MCP server `nexus`) knows every E3D process whose Nexus add-in registered with
+it. Each session has its own port and a `sessionId`. You never talk to a port: you name a session and the
+Manager forwards the call. Never assume `http://localhost:5001`; ports are chosen by the OS.
+
+Tools: `list_sessions`, `use_session(session)`, `session_info(session?)`.
+A `session` argument is a `sessionId`, a unique prefix of it, or `"<project>/<module>"` (e.g. `"DEMO/Design"`).
+
+## Start of every task
+
+1. `list_sessions` - see what is open. Each entry: sessionId, project, mdb, module, user, graphical, writable, port.
+2. Choose the session that matches the user's request (project + MDB + module). If more than one matches,
+   ask the user which one; do not pick at random.
+3. `use_session(session="DEMO/Design")` - makes it the default for later calls in this conversation.
+4. `session_info` - confirm **module** and **MDB** before any work. Say them to the user in one line:
+   "Working on DEMO, MDB /DEMO-PIPING, module Design, read-only."
+
+```
+list_sessions()
+use_session(session="3f2a")            # unique prefix of the sessionId
+session_info()                          # -> Project, Mdb, Module, User, E3dVersion, ReadOnly, GuardLocked
+query_elements(type="SITE", session="DEMO/Paragon")   # one call against another session, default unchanged
+```
+
+## Check the module before concluding anything
+
+E3D can stay in the **Monitor** module after a start (login finished, module never entered). In Monitor the
+design and catalogue databases are not loaded: queries return empty, `describe_element` gives
+"Element not found" and PML gives "Undefined reference".
+
+- Before you report "this element does not exist", "this code is free" or "the zone is empty", check that
+  `session_info().Module` is the module that owns that data (Design for design data, Paragon / Spec for
+  catalogue and specs) and that `Mdb` is the one the user meant.
+- If `Module` is `Monitor` or `null`, stop and tell the user: "E3D is still in Monitor; please enter
+  Design (or Paragon) in that session." Do not retry the query in a loop.
+- If the MDB is wrong, the same element can legitimately be missing. Say which MDB you looked in.
+
+## When the wanted session is missing
+
+Phase 1 (now): the Manager cannot start or stop E3D.
+
+- Ask the user to open E3D on the project/MDB/module they want. When the Manager is running, the add-in
+  registers by itself within a few seconds of E3D loading (it retries every 10 s if the Manager started later).
+- Then call `list_sessions` again. If it is still missing: Nexus may not be loaded in that E3D (check the
+  Nexus panel or macro there), or `NEXUS_AUTOSTART=0` is set.
+- Do not ask for passwords, ports or tokens. Do not edit config files to "find" the session.
+- `start_session` / `stop_session` arrive in phase 2. Do not call them; tell the user they are not available yet.
+
+A session disappears when its E3D closes, when the add-in stops, or after 15 s without a heartbeat (E3D frozen
+on a long command). If a session vanishes mid-task, call `list_sessions`, tell the user, and do not silently
+switch to another session with the same project.
+
+## Read-only and writes
+
+- Sessions start read-only; `writable` / `ReadOnly` reflect what the person set in the Nexus panel of that
+  graphical E3D. Nothing you call can make a session writable.
+- Phase 1 has no write tools at all. For PML rules kept for later, see the `nexus-pml` skill.
+
+## One busy session blocks its own calls
+
+Each E3D runs one command at a time. A broad query on a session makes the next calls to the **same**
+session wait or fail with 503 for up to a minute. Calls to other sessions are not affected. See the
+`nexus-query` skill for keeping queries small; after a 503, wait and retry once, narrower.
+
+## Checklist
+
+- [ ] `list_sessions` called this task, session chosen by project + MDB + module
+- [ ] `session_info` module is not Monitor, MDB is the expected one
+- [ ] Told the user which session you are reading
