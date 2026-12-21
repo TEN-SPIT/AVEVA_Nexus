@@ -9,6 +9,7 @@ using Newtonsoft.Json.Linq;
 using Newtonsoft.Json.Serialization;
 using Nexus.Contracts;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -26,8 +27,16 @@ namespace AVEVA_Nexus.Integration
     //
     // Protocol v2: the client starts when the add-in loads (presence), whether the HTTP listener runs or not, and
     // answers the Manager's `command` lines (enable, disable, setWritable, panelLink) through Options.HandleCommand
-    // with a `result` line, followed by an `update` when the state changed. A command holds the pipe reader for at
-    // most Options.CommandTimeoutMs; a handler that throws or hangs never stops the client.
+    // with a `result` line, followed by an `update` when the state changed. Commands run one at a time, in arrival
+    // order, on a command worker of the connection, at most Options.CommandTimeoutMs each; a handler that throws or
+    // hangs never stops the client, and the pipe reader keeps reading while a command runs.
+    //
+    // No caller ever waits on the pipe. On Windows a pipe write completes only when the other side reads (pipes with
+    // no buffer), so a thread that writes while holding a lock, or a reader that stops to write, deadlocks with a
+    // Manager doing the same. Every line is queued (in order: register first, a result before the update it
+    // causes) and written by the connection's writer thread alone; the locks here are only held for in-memory work.
+    // A Manager that stops reading only delays the lines (heartbeats are dropped past Options.MaxQueued); one that
+    // never reads again ends the connection, and the client reconnects.
     //
     // E3D is only read through Options.BuildRegister / Options.ReadState, which production wires to SessionService
     // (so to the provider and AvevaGate, like any request), always from this client's threads, never from E3D's.
@@ -95,6 +104,9 @@ namespace AVEVA_Nexus.Integration
             public int CommandTimeoutMs = ManagerProtocol.CommandTimeoutSeconds * 1000;
             public int HeartbeatMs = ManagerProtocol.HeartbeatSeconds * 1000;
             public int ReconnectMs = ManagerProtocol.ReconnectSeconds * 1000;
+            // Lines waiting for a Manager that does not read: past this many, heartbeats are dropped; past four
+            // times as many, the connection ends (and the client reconnects and registers again).
+            public int MaxQueued = 256;
         }
 
         static readonly JsonSerializerSettings Wire = new JsonSerializerSettings
@@ -108,15 +120,15 @@ namespace AVEVA_Nexus.Integration
         readonly string _sessionId;
         readonly ManualResetEvent _stopEvent = new ManualResetEvent(false);
         readonly AutoResetEvent _refreshNow = new AutoResetEvent(false);
-        readonly object _write = new object();   // guards _stream, _registered, _stopped, _e3d, _sent, _thread
-        Stream _stream;
-        bool _registered;
+        // Guards _connection, _stopped, _e3d, _sent and _thread. Only ever held for in-memory work: no pipe I/O, no
+        // E3D call and no wait happens under it, so any thread (E3D's interface thread included) gets it at once.
+        readonly object _state = new object();
+        Connection _connection;   // the live pipe connection, or null
         bool _stopped;
         SessionState _e3d;   // last module/MDB/mode read from E3D (or registered)
-        Snapshot _sent;      // last state sent (register or update)
+        Snapshot _sent;      // last state queued (register or update)
         Thread _thread;
         int _refreshing;
-        int _commandsRunning;
         int _commandsHandled;
         int _connectAttempts;
         int _registrations;
@@ -130,10 +142,20 @@ namespace AVEVA_Nexus.Integration
         }
 
         public string SessionId { get { return _sessionId; } }
-        public bool IsRegistered { get { lock (_write) return _stream != null && _registered; } }
+        // True once `register` was written on the live connection (and until bye or the connection ends).
+        public bool IsRegistered
+        {
+            get
+            {
+                lock (_state) return !_stopped && _connection != null && _connection.RegisterWritten && !_connection.IsClosed;
+            }
+        }
         public int ConnectAttempts { get { return Volatile.Read(ref _connectAttempts); } }
         public int Registrations { get { return Volatile.Read(ref _registrations); } }
         public int CommandsHandled { get { return Volatile.Read(ref _commandsHandled); } }
+        // Messages dropped because the Manager did not read them (heartbeats first), for diagnostics and tests.
+        public int Dropped { get { return Volatile.Read(ref _dropped); } }
+        int _dropped;
         // Text of the last `error` the Manager sent, for diagnostics.
         public string LastManagerError { get; private set; }
 
@@ -141,7 +163,7 @@ namespace AVEVA_Nexus.Integration
         {
             try
             {
-                lock (_write)
+                lock (_state)
                 {
                     if (_thread != null || _stopped) return;
                     _thread = new Thread(Loop) { IsBackground = true, Name = "Nexus Manager client" };
@@ -152,26 +174,35 @@ namespace AVEVA_Nexus.Integration
             catch (Exception ex) { Log(ex); }
         }
 
-        // Sends bye (when registered) and stops. Waits at most waitMs for the bye, so a stuck pipe never holds the
-        // caller (E3D's interface thread when PML calls HostConfig.Stop) for longer.
+        // Queues bye (when registered) and stops. Waits at most waitMs for the writer to put the bye on the pipe, so a
+        // Manager that does not read never holds the caller (E3D's interface thread when PML calls HostConfig.Stop)
+        // for longer.
         public void Stop(int waitMs = 1000)
         {
             try
             {
-                lock (_write)
+                Connection connection;
+                bool bye;
+                lock (_state)
                 {
                     if (_stopped) return;
-                    _stopped = true;   // from here no register, heartbeat or update is written
+                    _stopped = true;   // from here no register, heartbeat, update or result is queued
+                    connection = _connection;
+                    bye = connection != null && connection.RegisterQueued
+                        && connection.PostLast(Serialize(new ByeMessage { SessionId = _sessionId }));
                 }
                 ReadOnlyMode.Changed -= OnReadOnlyModeChanged;
-                Task bye = Task.Run(() => SendBye());
-                try { bye.Wait(waitMs); } catch (Exception ex) { Log(ex); }
+                if (bye)
+                {
+                    try { connection.WaitFlushed(Math.Max(0, waitMs)); } catch (Exception ex) { Log(ex); }
+                }
                 _stopEvent.Set();   // the loop closes the pipe and ends
             }
             catch (Exception ex) { Log(ex); }
         }
 
         // Asks for the session state (E3D and listener) to be re-read now (an `update` follows if it changed).
+        // Only sets an event: safe on any thread.
         public void RequestRefresh()
         {
             try { _refreshNow.Set(); } catch (ObjectDisposedException) { }
@@ -213,25 +244,28 @@ namespace AVEVA_Nexus.Integration
             }
         }
 
+        // Runs on the client's loop thread for the life of one connection. The connection's own threads do the
+        // pipe I/O (writer), the reading (reader) and the commands (command worker); this thread only queues
+        // register, heartbeats and updates, so it never waits on the pipe either.
         void RunConnection(Stream stream)
         {
-            lock (_write)
+            var connection = new Connection(this, stream);
+            lock (_state)
             {
                 if (_stopped) { Dispose(stream); return; }
-                _stream = stream;
-                _registered = false;
+                _connection = connection;
                 _e3d = null;
                 _sent = null;
             }
-            var disconnected = new ManualResetEvent(false);
             try
             {
-                StartReader(stream, disconnected);
+                connection.Start();
 
                 RegisterMessage register = BuildRegister();
-                lock (_write)
+                lock (_state)
                 {
-                    if (!Send(register, true)) return;
+                    // First message of the connection: the queue is empty until it is in.
+                    if (!Send(connection, register, Kind.Register)) return;
                     _e3d = new SessionState { Module = register.Module, Mdb = register.Mdb, Writable = register.Writable };
                     _sent = new Snapshot
                     {
@@ -244,7 +278,7 @@ namespace AVEVA_Nexus.Integration
                     ? ", port " + register.Port : ", Nexus off"));
                 SendUpdateIfChanged(false);   // the listener may have started or stopped while register was built
 
-                var waits = new WaitHandle[] { _stopEvent, disconnected, _refreshNow };
+                var waits = new WaitHandle[] { _stopEvent, connection.Disconnected, _refreshNow };
                 var clock = Stopwatch.StartNew();
                 long nextHeartbeat = _options.HeartbeatMs;
                 while (true)
@@ -255,7 +289,7 @@ namespace AVEVA_Nexus.Integration
                     if (signalled == WaitHandle.WaitTimeout)
                     {
                         nextHeartbeat = clock.ElapsedMilliseconds + _options.HeartbeatMs;
-                        if (!Send(new HeartbeatMessage { SessionId = _sessionId }, false)) break;
+                        if (!Send(connection, new HeartbeatMessage { SessionId = _sessionId }, Kind.Heartbeat)) break;
                     }
                     SendUpdateIfChanged(false);
                     StartRefresh();
@@ -265,12 +299,13 @@ namespace AVEVA_Nexus.Integration
             finally
             {
                 bool stopped;
-                lock (_write)
+                lock (_state)
                 {
-                    if (ReferenceEquals(_stream, stream)) { _stream = null; _registered = false; }
+                    if (ReferenceEquals(_connection, connection)) _connection = null;
                     stopped = _stopped;
                 }
-                Dispose(stream);
+                connection.Close();
+                Dispose(stream);   // also ends a write or a read still pending on it
                 if (!stopped) Note("Disconnected from the Nexus Manager; retrying every " + _options.ReconnectMs / 1000.0 + " s");
             }
         }
@@ -300,7 +335,7 @@ namespace AVEVA_Nexus.Integration
                     {
                         SessionState state = read();
                         if (state == null) return;
-                        lock (_write)
+                        lock (_state)
                         {
                             if (_e3d == null) return;   // not registered on this connection (yet)
                             _e3d = state;
@@ -318,16 +353,19 @@ namespace AVEVA_Nexus.Integration
             }
         }
 
-        // Sends `update` with the whole current state when it differs from what was last sent. While a command runs
-        // only the command sends it (after its `result`), so the Manager always sees the result first.
+        // Queues `update` with the whole current state when it differs from what was last sent. While commands are
+        // queued or running only the command worker sends it (after the `result`), so the Manager always sees the
+        // result first.
         void SendUpdateIfChanged(bool fromCommand)
         {
             try
             {
                 LocalState local = ReadLocal();
-                lock (_write)
+                lock (_state)
                 {
-                    if (!fromCommand && Volatile.Read(ref _commandsRunning) > 0) return;
+                    Connection connection = _connection;
+                    if (connection == null) return;
+                    if (!fromCommand && connection.CommandsPending > 0) return;
                     if (_e3d == null || _sent == null) return;
                     Snapshot now = new Snapshot { Module = _e3d.Module, Mdb = _e3d.Mdb, Writable = _e3d.Writable };
                     if (local != null)
@@ -346,7 +384,7 @@ namespace AVEVA_Nexus.Integration
                         now.Token = _sent.Token;
                     }
                     if (now.SameAs(_sent)) return;
-                    if (Send(new UpdateMessage
+                    if (Send(connection, new UpdateMessage
                     {
                         SessionId = _sessionId,
                         Module = now.Module,
@@ -356,7 +394,7 @@ namespace AVEVA_Nexus.Integration
                         Port = now.Port,
                         BaseUrl = now.BaseUrl,
                         Token = now.Token,
-                    }, false))
+                    }, Kind.Normal))
                     {
                         _sent = now;
                     }
@@ -377,15 +415,15 @@ namespace AVEVA_Nexus.Integration
             }
         }
 
-        // A `command` from the Manager, on the pipe reader: run it (at most CommandTimeoutMs), write the `result`,
-        // then the `update` if the state changed. Never throws.
-        void RunCommand(CommandMessage command)
+        // A `command` from the Manager, on the connection's command worker (one at a time, in arrival order): run it
+        // (at most CommandTimeoutMs), queue the `result`, then the `update` if the state changed. Never throws.
+        void RunCommand(Connection connection, PendingCommand pending)
         {
-            Interlocked.Increment(ref _commandsRunning);
-            ResultMessage result;
+            CommandMessage command = pending.Command;
+            ResultMessage result = pending.Answer;
             try
             {
-                result = Execute(command);
+                if (result == null) result = Execute(command);
             }
             catch (Exception ex)
             {
@@ -395,16 +433,16 @@ namespace AVEVA_Nexus.Integration
             {
                 if (result == null) result = new ResultMessage { Ok = false, Message = "no result" };
                 result.Id = command.Id;
-                if (!result.Ok) Note("Nexus Manager command " + command.Command + " failed: " + result.Message);
-                Send(result, false);
+                if (!result.Ok && pending.Answer == null) Note("Nexus Manager command " + command.Command + " failed: " + result.Message);
+                Send(connection, result, Kind.Normal);
             }
             catch (Exception ex) { Log(ex); }
             finally
             {
-                Interlocked.Decrement(ref _commandsRunning);
-                Interlocked.Increment(ref _commandsHandled);
+                connection.CommandDone();
+                if (pending.Answer == null) Interlocked.Increment(ref _commandsHandled);
             }
-            SendUpdateIfChanged(true);
+            if (pending.Answer == null) SendUpdateIfChanged(true);
         }
 
         ResultMessage Execute(CommandMessage command)
@@ -430,43 +468,19 @@ namespace AVEVA_Nexus.Integration
             }
         }
 
-        void SendBye()
-        {
-            lock (_write)
-            {
-                if (_stream == null || !_registered) return;
-                WriteLine(new ByeMessage { SessionId = _sessionId });
-                _registered = false;
-            }
-        }
+        enum Kind { Normal, Register, Heartbeat }
 
-        // register: allowed before registration (and marks it done); everything else needs a registered pipe.
-        bool Send(ManagerMessage message, bool register)
+        // Queues a message on a connection; never waits for the pipe. register: allowed before registration (and
+        // marks it queued); everything else needs the register queued first (so it is written after it). False when
+        // the client stopped or the connection is no longer the live one.
+        bool Send(Connection connection, ManagerMessage message, Kind kind)
         {
-            lock (_write)
+            string line = Serialize(message);
+            lock (_state)
             {
-                if (_stopped || _stream == null) return false;
-                if (!register && !_registered) return false;
-                if (!WriteLine(message)) return false;
-                if (register) _registered = true;
-                return true;
-            }
-        }
-
-        // Caller holds _write.
-        bool WriteLine(ManagerMessage message)
-        {
-            try
-            {
-                byte[] bytes = Utf8NoBom.GetBytes(Serialize(message) + "\n");
-                _stream.Write(bytes, 0, bytes.Length);
-                _stream.Flush();
-                return true;
-            }
-            catch (Exception ex)
-            {
-                Note("Nexus Manager pipe write failed (" + ex.GetType().Name + ": " + ex.Message + ")");
-                return false;
+                if (_stopped || connection == null || !ReferenceEquals(_connection, connection)) return false;
+                if (kind != Kind.Register && !connection.RegisterQueued) return false;
+                return connection.Post(line, kind);
             }
         }
 
@@ -475,43 +489,7 @@ namespace AVEVA_Nexus.Integration
             return JsonConvert.SerializeObject(message, Wire);
         }
 
-        // Reads the Manager's lines (ack, error, command) until the pipe closes, then signals `disconnected`. The pipe is
-        // opened for asynchronous I/O (see DefaultConnector), so this pending read does not hold up the writes.
-        void StartReader(Stream stream, ManualResetEvent disconnected)
-        {
-            Task.Run(async () =>
-            {
-                var buffer = new byte[4096];
-                var line = new MemoryStream();
-                try
-                {
-                    while (true)
-                    {
-                        int read = await stream.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false);
-                        if (read <= 0) break;
-                        for (int i = 0; i < read; i++)
-                        {
-                            if (buffer[i] == (byte)'\n')
-                            {
-                                HandleLine(Utf8NoBom.GetString(line.ToArray()));
-                                line.SetLength(0);
-                            }
-                            else if (line.Length < 1024 * 1024)
-                            {
-                                line.WriteByte(buffer[i]);
-                            }
-                        }
-                    }
-                }
-                catch (Exception) { /* closed under us: same as end of stream */ }
-                finally
-                {
-                    try { disconnected.Set(); } catch (ObjectDisposedException) { }
-                }
-            });
-        }
-
-        void HandleLine(string line)
+        void HandleLine(Connection connection, string line)
         {
             try
             {
@@ -525,15 +503,16 @@ namespace AVEVA_Nexus.Integration
                 }
                 else if (type == ManagerMessageTypes.Command)
                 {
-                    CommandMessage command;
-                    try { command = message.ToObject<CommandMessage>(JsonSerializer.Create(Wire)); }
+                    var pending = new PendingCommand();
+                    try { pending.Command = message.ToObject<CommandMessage>(JsonSerializer.Create(Wire)); }
                     catch (Exception ex)
                     {
-                        command = new CommandMessage { Id = SafeString(message["id"]) };
-                        Send(new ResultMessage { Id = command.Id, Ok = false, Message = "unreadable command (" + ex.Message + ")" }, false);
-                        return;
+                        // Answered in turn, after the commands queued before it.
+                        pending.Command = new CommandMessage { Id = SafeString(message["id"]) };
+                        pending.Answer = new ResultMessage { Ok = false, Message = "unreadable command (" + ex.Message + ")" };
                     }
-                    RunCommand(command);
+                    if (pending.Command == null) pending.Command = new CommandMessage();
+                    connection.EnqueueCommand(pending);
                 }
             }
             catch (Exception ex) { Note("Nexus Manager sent an unreadable line (" + ex.Message + ")"); }
@@ -550,8 +529,8 @@ namespace AVEVA_Nexus.Integration
         {
             try
             {
-                if (text == _lastNote) return;
-                _lastNote = text;
+                if (text == Volatile.Read(ref _lastNote)) return;
+                Volatile.Write(ref _lastNote, text);
                 NexusLogger.Info(text);
             }
             catch { }
@@ -565,6 +544,256 @@ namespace AVEVA_Nexus.Integration
         static void Dispose(Stream stream)
         {
             try { stream.Dispose(); } catch { }
+        }
+
+        sealed class PendingCommand
+        {
+            public CommandMessage Command;
+            public ResultMessage Answer;   // set: answer this without running anything (unreadable command)
+        }
+
+        // One pipe connection. Three threads of its own, so no caller ever waits on the pipe:
+        // - the writer owns every Stream.Write: Post only queues a line (in order) and returns;
+        // - the reader keeps reading the Manager's lines while commands run (a Windows pipe write completes only when
+        //   the other side reads, so a reader that stops makes the Manager's next write wait forever);
+        // - the command worker runs the commands one at a time, in arrival order.
+        // A failed write, a closed pipe or a queue the Manager never drains ends the connection (Disconnected); the
+        // client then reconnects and registers again, which sends the whole state.
+        sealed class Connection
+        {
+            readonly ManagerClient _client;
+            readonly Stream _stream;
+            readonly object _gate = new object();   // guards everything below; never held during I/O
+            readonly Queue<string> _out = new Queue<string>();
+            readonly Queue<bool> _outIsRegister = new Queue<bool>();
+            readonly Queue<PendingCommand> _commands = new Queue<PendingCommand>();
+            bool _writing;
+            bool _last;     // bye queued: nothing more is accepted
+            bool _closed;
+            bool _droppedNoted;
+            int _commandsPending;   // queued or running
+            volatile bool _registerQueued;
+            volatile bool _registerWritten;
+
+            public readonly ManualResetEvent Disconnected = new ManualResetEvent(false);
+
+            public Connection(ManagerClient client, Stream stream)
+            {
+                _client = client;
+                _stream = stream;
+            }
+
+            public bool RegisterQueued { get { return _registerQueued; } }
+            public bool RegisterWritten { get { return _registerWritten; } }
+            public bool IsClosed { get { lock (_gate) return _closed; } }
+            public int CommandsPending { get { lock (_gate) return _commandsPending; } }
+
+            public void Start()
+            {
+                new Thread(WriteLoop) { IsBackground = true, Name = "Nexus Manager writer" }.Start();
+                new Thread(CommandLoop) { IsBackground = true, Name = "Nexus Manager commands" }.Start();
+                StartReader();
+            }
+
+            int Limit { get { return Math.Max(1, _client._options.MaxQueued); } }
+
+            // Queues one line; false when the connection is closed (or closes now because the Manager stopped
+            // reading). Heartbeats are dropped first once Limit lines wait; past four times Limit the connection ends.
+            public bool Post(string line, Kind kind)
+            {
+                bool noteDrop = false, overflow = false;
+                lock (_gate)
+                {
+                    if (_closed || _last) return false;
+                    int queued = _out.Count;
+                    if (kind == Kind.Heartbeat && queued >= Limit)
+                    {
+                        Interlocked.Increment(ref _client._dropped);
+                        noteDrop = !_droppedNoted;
+                        _droppedNoted = true;
+                    }
+                    else if (queued >= 4 * Limit)
+                    {
+                        overflow = true;
+                    }
+                    else
+                    {
+                        _out.Enqueue(line);
+                        _outIsRegister.Enqueue(kind == Kind.Register);
+                        if (kind == Kind.Register) _registerQueued = true;
+                        Monitor.PulseAll(_gate);
+                        return true;
+                    }
+                }
+                if (noteDrop)
+                {
+                    _client.Note("Nexus Manager is not reading the pipe: heartbeats are dropped until it does");
+                    return true;   // a dropped heartbeat is not a failure: the connection is alive
+                }
+                if (overflow)
+                {
+                    Interlocked.Increment(ref _client._dropped);
+                    _client.Note("Nexus Manager has not read " + 4 * Limit + " messages; reconnecting");
+                    Close();
+                    return false;
+                }
+                return true;
+            }
+
+            // The last line (bye): queued after everything else; nothing is accepted after it.
+            public bool PostLast(string line)
+            {
+                lock (_gate)
+                {
+                    if (_closed || _last) return false;
+                    _out.Enqueue(line);
+                    _outIsRegister.Enqueue(false);
+                    _last = true;
+                    Monitor.PulseAll(_gate);
+                    return true;
+                }
+            }
+
+            // Waits at most ms for every queued line to be written. Never holds _gate while waiting.
+            public bool WaitFlushed(int ms)
+            {
+                var clock = Stopwatch.StartNew();
+                lock (_gate)
+                {
+                    while ((_out.Count > 0 || _writing) && !_closed)
+                    {
+                        int left = ms - (int)clock.ElapsedMilliseconds;
+                        if (left <= 0) return false;
+                        Monitor.Wait(_gate, left);
+                    }
+                    return _out.Count == 0 && !_writing;
+                }
+            }
+
+            public void EnqueueCommand(PendingCommand command)
+            {
+                lock (_gate)
+                {
+                    if (_closed) return;
+                    _commands.Enqueue(command);
+                    _commandsPending++;
+                    Monitor.PulseAll(_gate);
+                }
+            }
+
+            public void CommandDone()
+            {
+                lock (_gate) { if (_commandsPending > 0) _commandsPending--; }
+            }
+
+            public void Close()
+            {
+                lock (_gate)
+                {
+                    if (_closed) return;
+                    _closed = true;
+                    _out.Clear();
+                    _outIsRegister.Clear();
+                    _commandsPending = 0;
+                    _commands.Clear();   // commands not started are not run: the Manager sees the connection lost
+                    Monitor.PulseAll(_gate);
+                }
+                try { Disconnected.Set(); } catch (ObjectDisposedException) { }
+            }
+
+            void WriteLoop()
+            {
+                try
+                {
+                    while (true)
+                    {
+                        string line;
+                        bool register;
+                        lock (_gate)
+                        {
+                            _writing = false;
+                            Monitor.PulseAll(_gate);   // WaitFlushed
+                            while (_out.Count == 0 && !_closed) Monitor.Wait(_gate);
+                            if (_closed) return;
+                            line = _out.Dequeue();
+                            register = _outIsRegister.Dequeue();
+                            _writing = true;
+                        }
+                        try
+                        {
+                            byte[] bytes = Utf8NoBom.GetBytes(line + "\n");
+                            _stream.Write(bytes, 0, bytes.Length);
+                            _stream.Flush();
+                        }
+                        catch (Exception ex)
+                        {
+                            if (!IsClosed)
+                                _client.Note("Nexus Manager pipe write failed (" + ex.GetType().Name + ": " + ex.Message + ")");
+                            Close();
+                            return;
+                        }
+                        if (register) _registerWritten = true;
+                    }
+                }
+                catch (Exception ex) { Log(ex); Close(); }
+                finally
+                {
+                    lock (_gate) { _writing = false; Monitor.PulseAll(_gate); }
+                }
+            }
+
+            void CommandLoop()
+            {
+                try
+                {
+                    while (true)
+                    {
+                        PendingCommand next;
+                        lock (_gate)
+                        {
+                            while (_commands.Count == 0 && !_closed) Monitor.Wait(_gate);
+                            if (_closed) return;
+                            next = _commands.Dequeue();
+                        }
+                        _client.RunCommand(this, next);
+                    }
+                }
+                catch (Exception ex) { Log(ex); }
+            }
+
+            // Reads the Manager's lines (ack, error, command) until the pipe closes, then ends the connection. The pipe
+            // is opened for asynchronous I/O (see DefaultConnector), so this pending read does not hold up the writes.
+            // A line is only parsed and queued here: nothing on this path waits for a command or for the pipe.
+            void StartReader()
+            {
+                Task.Run(async () =>
+                {
+                    var buffer = new byte[4096];
+                    var line = new MemoryStream();
+                    try
+                    {
+                        while (true)
+                        {
+                            int read = await _stream.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false);
+                            if (read <= 0) break;
+                            for (int i = 0; i < read; i++)
+                            {
+                                if (buffer[i] == (byte)'\n')
+                                {
+                                    _client.HandleLine(this, Utf8NoBom.GetString(line.ToArray()));
+                                    line.SetLength(0);
+                                }
+                                else if (line.Length < 1024 * 1024)
+                                {
+                                    line.WriteByte(buffer[i]);
+                                }
+                            }
+                        }
+                    }
+                    catch (Exception) { /* closed under us: same as end of stream */ }
+                    finally { Close(); }
+                });
+            }
         }
 
         // ---- Pure helpers ------------------------------------------------------------------------------------
