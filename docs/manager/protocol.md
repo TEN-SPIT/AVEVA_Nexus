@@ -39,7 +39,9 @@ Claude Code --MCP stdio--> Nexus Manager --HTTP--> add-in (one per E3D, own port
 
 - `sessionId`: a new GUID string per HTTP listener start.
 - `launchId`: the value of the `NEXUS_LAUNCH_ID` environment variable of the E3D process, or null. The Manager
-  sets it when it launches E3D (phase 2) and uses it to match the registration to its launch request.
+  sets it when it launches E3D (README, "Launching sessions") and uses it to match the registration to its launch
+  request: a launch is ready once a session with its launchId is in the requested module with `enabled: true`, and
+  only sessions whose launchId the Manager launched can be stopped from it.
 - `token`: the value the add-in expects in the `X-Nexus-Token` header (its `NEXUS_TOKEN`), or null when none.
 - `project`, `mdb`, `module`, `user`, `e3dVersion`: as `GET /api/Session/Info` reports them; null when unknown.
 - `graphical`: true when the add-in captured a UI context (`AvevaGate.Mode == "ui-thread"`).

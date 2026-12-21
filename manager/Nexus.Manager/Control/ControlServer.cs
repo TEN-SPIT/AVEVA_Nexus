@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Nexus.Manager.Commands;
+using Nexus.Manager.Launch;
 using Nexus.Manager.Pipes;
 using Nexus.Manager.Registry;
 
@@ -10,7 +11,8 @@ namespace Nexus.Manager.Control;
 /// hand it commands for a session (only the owner holds the add-in pipes) and ask it for a Manager window link.
 /// Same transport as the registration pipe (current user only, JSON lines).
 /// </summary>
-public sealed class ControlServer(SessionRegistry registry, AddInConnections? connections = null, Func<string>? uiLink = null)
+public sealed class ControlServer(
+    SessionRegistry registry, AddInConnections? connections = null, Func<string>? uiLink = null, LaunchService? launches = null)
 {
     private static readonly TimeSpan FlushOnClose = TimeSpan.FromSeconds(2);
 
@@ -21,7 +23,7 @@ public sealed class ControlServer(SessionRegistry registry, AddInConnections? co
         {
             // The answer is queued, not awaited: reading never waits for the peer to read.
             while (await connection.ReadLineAsync(ct) is { } line)
-                connection.Post(await AnswerAsync(line, ct));
+                connection.Post(await AnswerAsync(line, connection, ct));
         }
         finally
         {
@@ -29,7 +31,7 @@ public sealed class ControlServer(SessionRegistry registry, AddInConnections? co
         }
     }
 
-    private async Task<ControlResponse> AnswerAsync(string line, CancellationToken ct)
+    private async Task<ControlResponse> AnswerAsync(string line, LineConnection connection, CancellationToken ct)
     {
         ControlRequest? request;
         try
@@ -62,8 +64,31 @@ public sealed class ControlServer(SessionRegistry registry, AddInConnections? co
                 {
                     return new ControlResponse(Error: e.Message);
                 }
+            case "start" or "stop" when launches is null:
+                return new ControlResponse(Error: "This Manager does not launch sessions.");
+            case "start" when string.IsNullOrWhiteSpace(request.Project):
+                return new ControlResponse(Error: "start needs a project.");
+            case "start":
+            {
+                // Progress lines go out while the launch waits; the reader of this connection is this loop, so a
+                // client that stops reading only delays its own lines (queued, never awaited here).
+                var progress = new Progress(p => connection.Post(new ControlResponse { Progress = p }));
+                var outcome = await launches.StartAsync(
+                    new LaunchRequest(request.Project, request.Mdb, request.Module, request.Graphical ?? false), progress, ct);
+                return new ControlResponse { Launch = outcome };
+            }
+            case "stop" when string.IsNullOrWhiteSpace(request.Session):
+                return new ControlResponse(Error: "stop needs a session.");
+            case "stop":
+                return new ControlResponse { Stop = await launches.StopAsync(request.Session, ct) };
             default:
                 return new ControlResponse(Error: $"Unknown op '{request?.Op}'.");
         }
     }
+}
+
+/// <summary>Reports synchronously (System.Progress would post to the thread pool and could reorder lines).</summary>
+file sealed class Progress(Action<LaunchProgress> report) : IProgress<LaunchProgress>
+{
+    public void Report(LaunchProgress value) => report(value);
 }

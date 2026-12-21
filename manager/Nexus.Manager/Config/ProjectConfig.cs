@@ -25,5 +25,26 @@ public sealed record ProjectConfig
 
 public sealed record ManagerConfig
 {
+    /// <summary>Default for <see cref="LaunchTimeoutSeconds"/>: E3D can take minutes to open a big project.</summary>
+    public const int DefaultLaunchTimeoutSeconds = 600;
+
     public SortedDictionary<string, ProjectConfig> Projects { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The Nexus runtime folder (the one with current.txt and versions\&lt;version&gt;\AVEVA_Nexux_Addin.dll, or bin\):
+    /// where the Manager takes the add-in DLL that E3D imports when the Manager launches a session.
+    /// </summary>
+    public string? RuntimeDir { get; init; }
+
+    /// <summary>The add-in DLL to import (with or without .dll). Wins over <see cref="RuntimeDir"/>.</summary>
+    public string? AddinPath { get; init; }
+
+    /// <summary>
+    /// Where launched sessions keep their macro and stdout.log (one folder per launch). Default: a "run" folder next
+    /// to the config file. E3D takes the macro path on its command line, so it may not contain spaces.
+    /// </summary>
+    public string? RunDir { get; init; }
+
+    /// <summary>How long start_session waits for the session to register in the right module with Nexus on.</summary>
+    public int? LaunchTimeoutSeconds { get; init; }
 }
