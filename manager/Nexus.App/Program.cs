@@ -19,7 +19,9 @@ internal static class Program
         host.StartAsync().GetAwaiter().GetResult();
         try
         {
-            Application.Run(new MainForm(names));
+            Application.Run(new MainForm(names,
+                Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
+                    .GetRequiredService<Nexus.Manager.Sessions.ManagerHost>(host.Services)));
         }
         finally
         {

@@ -16,6 +16,7 @@ internal sealed class MainForm : Form
     private static readonly Color Muted = Color.FromArgb(120, 124, 130);
 
     private readonly PipeNames names;
+    private readonly Nexus.Manager.Sessions.ManagerHost registry;
     private readonly ControlClient control;
     private readonly ConfigStore store = ConfigStore.FromEnvironment();
     private readonly ListView list = new();
@@ -32,9 +33,10 @@ internal sealed class MainForm : Form
     private IReadOnlyList<Session> sessions = [];
     private bool busy;
 
-    public MainForm(PipeNames names)
+    public MainForm(PipeNames names, Nexus.Manager.Sessions.ManagerHost registry)
     {
         this.names = names;
+        this.registry = registry;
         control = new ControlClient(names);
         Text = "Nexus";
         Font = new Font("Segoe UI", 9.5f);
@@ -196,20 +198,38 @@ internal sealed class MainForm : Form
                 item.Selected = true;
         }
         var known = sessions.Select(s => s.Pid).ToHashSet();
+        var unregistered = 0;
         foreach (var p in OpenE3d().Where(p => !known.Contains(p.Id)))
         {
-            var item = new ListViewItem(["sin Nexus", "", "", "", p.ProcessName, "", "con ventana", "-", p.Id.ToString(), ""])
-            { ForeColor = Muted, ToolTipText = "Este E3D no tiene el add-in de Nexus cargado." };
+            unregistered++;
+            var item = new ListViewItem(["no registrado", "", "", "", p.ProcessName, "", "con ventana", "-", p.Id.ToString(), ""])
+            { ForeColor = Muted, ToolTipText = "Este E3D no se ha registrado en esta ventana: no tiene el add-in, aún está cargando, o lo registró otro programa Nexus." };
             list.Items.Add(item);
         }
         if (list.SelectedItems.Count == 0 && list.Items.Count > 0 && list.Items[0].Tag is Session)
             list.Items[0].Selected = true; // nothing chosen yet: the first session, so the buttons are ready
         list.EndUpdate();
-        if (list.Items.Count == 0)
+        if (unregistered > 0 && !registry.IsOwner && OtherManagers() is { Length: > 0 } others)
+            Status($"Otro programa Nexus lleva el registro de sesiones ({others}). Ciérralo: tus E3D no pueden aparecer " +
+                   "aquí hasta entonces. Esta ventana lo tomará en unos 10 s.", Edit);
+        else if (list.Items.Count == 0)
             Status("No hay ningún E3D abierto con Nexus. Abre E3D como siempre: aparecerá aquí cuando acabe de cargar.", Muted);
         else if (!busy)
             Status($"{sessions.Count} sesión(es) con Nexus. Selecciona una para activarla o cambiar su permiso.", Muted);
         UpdateButtons();
+    }
+
+    /// <summary>Other Nexus processes (an old <c>nexus serve</c> or <c>nexus mcp</c>), for the warning.</summary>
+    private static string OtherManagers()
+    {
+        var me = Environment.ProcessId;
+        return string.Join(", ", new[] { "nexus", "NexusApp" }.SelectMany(n => Process.GetProcessesByName(n))
+            .Where(p => p.Id != me)
+            .Select(p =>
+            {
+                try { return $"{p.ProcessName}.exe PID {p.Id}, abierto a las {p.StartTime:HH:mm}"; }
+                catch (Exception) { return $"{p.ProcessName}.exe PID {p.Id}"; }
+            }));
     }
 
     private static IEnumerable<Process> OpenE3d() =>
