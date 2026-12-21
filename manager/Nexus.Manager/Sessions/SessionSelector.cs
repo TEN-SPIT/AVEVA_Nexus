@@ -56,7 +56,7 @@ public sealed class SessionSelector(ISessionSource source)
         "then call list_sessions.";
 
     /// <summary>Matches a session id, a unique prefix of one, or "PROJECT/MODULE" (case-insensitive).</summary>
-    private static Session Find(IReadOnlyList<Session> live, string key)
+    public static Session Find(IReadOnlyList<Session> live, string key)
     {
         if (live.Count == 0)
             throw new McpException(NoSessions);
