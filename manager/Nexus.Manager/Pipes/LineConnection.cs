@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Nexus.Manager.Pipes;
 
-/// <summary>Newline-delimited UTF-8 JSON over a stream: one object per line.</summary>
+/// <summary>Newline-delimited UTF-8 JSON over a stream: one object per line. Writes may come from several threads.</summary>
 public sealed class LineConnection(Stream stream)
 {
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
@@ -13,6 +13,19 @@ public sealed class LineConnection(Stream stream)
     /// <summary>The next line, or null at end of stream.</summary>
     public ValueTask<string?> ReadLineAsync(CancellationToken ct) => reader.ReadLineAsync(ct);
 
-    public Task WriteAsync<T>(T message, CancellationToken ct) =>
-        writer.WriteLineAsync(JsonSerializer.Serialize(message, Json.Options).AsMemory(), ct);
+    private readonly SemaphoreSlim writeLock = new(1, 1);
+
+    public async Task WriteAsync<T>(T message, CancellationToken ct)
+    {
+        var line = JsonSerializer.Serialize(message, Json.Options);
+        await writeLock.WaitAsync(ct);
+        try
+        {
+            await writer.WriteLineAsync(line.AsMemory(), ct);
+        }
+        finally
+        {
+            writeLock.Release();
+        }
+    }
 }
