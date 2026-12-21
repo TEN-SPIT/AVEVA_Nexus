@@ -96,7 +96,7 @@ namespace Nexus.Tests
                     var list = svc.List();
                     Check.Equal(dir, list.Sandbox, "sandbox");
                     Check.Equal(1, list.Files.Count, "one file");
-                    Check.Equal(@"fnc\mcpecho.pmlfnc", list.Files[0], "relative path");
+                    Check.Equal(Path.Combine("fnc", "mcpecho.pmlfnc"), list.Files[0], "relative path");   // fnc\... on Windows
                     Check.True(svc.Delete("function", "MCPecho").Deleted, "deleted");
                     Check.True(!svc.Delete("function", "mcpecho").Deleted, "second delete");
                     Check.Equal(0, svc.List().Files.Count, "list after");
