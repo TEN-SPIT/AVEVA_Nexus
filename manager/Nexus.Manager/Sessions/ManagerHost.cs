@@ -2,6 +2,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Nexus.Manager.Commands;
 using Nexus.Manager.Control;
+using Nexus.Manager.Launch;
 using Nexus.Manager.Pipes;
 using Nexus.Manager.Registry;
 using Nexus.Manager.Ui;
@@ -15,7 +16,8 @@ namespace Nexus.Manager.Sessions;
 /// </summary>
 public sealed class ManagerHost(
     PipeNames names, SessionRegistry registry, ControlClient control, TimeProvider time, ILogger<ManagerHost> logger,
-    AddInConnections? connections = null, AutoEnabler? autoEnabler = null, ManagerWindow? window = null)
+    AddInConnections? connections = null, AutoEnabler? autoEnabler = null, ManagerWindow? window = null,
+    LaunchService? launches = null)
     : BackgroundService, ISessionSource
 {
     private readonly AddInConnections connections = connections ?? new AddInConnections();
@@ -61,10 +63,11 @@ public sealed class ManagerHost(
     private Task ServeAsync(System.IO.Pipes.NamedPipeServerStream first, CancellationToken ct)
     {
         var registration = new RegistrationServer(registry, connections, autoEnabler);
-        var controlServer = new ControlServer(registry, connections, window is null ? null : window.IssueLink);
+        var controlServer = new ControlServer(registry, connections, window is null ? null : window.IssueLink, launches);
         return Task.WhenAll(
             new PipeListener(names.Registry, registration.ServeAsync, logger).RunAsync(first, ct),
-            new PipeListener(names.Control, controlServer.ServeAsync, logger).RunAsync(null, ct));
+            new PipeListener(names.Control, controlServer.ServeAsync, logger).RunAsync(null, ct),
+            launches?.MaintainAsync(null, ct) ?? Task.CompletedTask);
     }
 
     public async Task<IReadOnlyList<Session>> ListAsync(CancellationToken ct)

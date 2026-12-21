@@ -17,6 +17,10 @@ public static class CommandLine
           serve                       session registry and Manager window, no MCP (keep it running in the background)
           ui                          open the Manager window in the browser (starts `serve` if no Manager runs)
           sessions                    list the E3D sessions registered with the running Manager
+          session start <project> [--mdb M] [--module M] [--gui]
+                                      have the running Manager start E3D with Nexus on, read-only, and wait for it
+                                      (the login stored with `nexus login set`; --gui: with its window)
+          session stop <session>      close a session the Manager started (never one the person opened)
           project list                list the configured projects
           project add <name> [options]
                                       add or replace a project: --project --mdb --module --module3d --user
@@ -49,6 +53,9 @@ public static class CommandLine
                 return await UiCommand.RunAsync(new ControlClient(names), Console.Out, Console.Error);
             case "sessions":
                 return await SessionsCommand.RunAsync(new ControlClient(names), Console.Out, Console.Error);
+            case "session":
+                return await SessionCommand.RunAsync(args[1..], new ControlClient(names), ConfigStore.FromEnvironment(),
+                    Console.Out, Console.Error);
             case "project":
                 return ProjectCommand.Run(args[1..], ConfigStore.FromEnvironment(), Console.Out, Console.Error,
                     Credentials.CredentialStores.ForThisMachine());
@@ -74,6 +81,7 @@ public static class CommandLine
             .WithStdioServerTransport()
             .WithTools<SessionTools>()
             .WithTools<ElementTools>()
+            .WithTools<LaunchTools>()
             .WithResources<NexusResources>();
         return builder.Build().RunAsync();
     }

@@ -1,6 +1,7 @@
 using System.IO.Pipes;
 using System.Text.Json;
 using Nexus.Manager.Commands;
+using Nexus.Manager.Launch;
 using Nexus.Manager.Pipes;
 using Nexus.Manager.Registry;
 
@@ -41,7 +42,35 @@ public sealed class ControlClient(PipeNames names)
         return response?.Url;
     }
 
-    private async Task<ControlResponse?> AskAsync(ControlRequest request, TimeSpan answerTimeout, CancellationToken ct)
+    /// <summary>
+    /// Has the owner launch a session and wait for it (progress lines are passed to <paramref name="progress"/>); null
+    /// when no Manager answers. <paramref name="timeout"/> must cover the owner's launch timeout.
+    /// </summary>
+    public async Task<LaunchOutcome?> StartAsync(LaunchRequest request, IProgress<LaunchProgress>? progress, TimeSpan timeout,
+        CancellationToken ct = default)
+    {
+        var response = await AskAsync(new ControlRequest("start")
+        {
+            Project = request.Project, Mdb = request.Mdb, Module = request.Module, Graphical = request.Graphical,
+        }, timeout, ct, progress);
+        if (response is null)
+            return null;
+        return response.Launch ?? LaunchOutcome.Fail(response.Error ?? "The Manager gave no result.");
+    }
+
+    /// <summary>Has the owner close a session it launched; null when no Manager answers.</summary>
+    public async Task<StopOutcome?> StopAsync(string session, CancellationToken ct = default)
+    {
+        var response = await AskAsync(new ControlRequest("stop") { Session = session }, StopTimeout, ct);
+        if (response is null)
+            return null;
+        return response.Stop ?? new StopOutcome(false, response.Error ?? "The Manager gave no result.");
+    }
+
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(90);
+
+    private async Task<ControlResponse?> AskAsync(ControlRequest request, TimeSpan answerTimeout, CancellationToken ct,
+        IProgress<LaunchProgress>? progress = null)
     {
         await using var pipe = new NamedPipeClientStream(".", names.Control, PipeDirection.InOut,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -53,9 +82,20 @@ public sealed class ControlClient(PipeNames names)
             wait.CancelAfter(answerTimeout);
             // The write and the read share the answer timeout: an owner that does not read cannot hold us.
             var written = connection.WriteAsync(request, wait.Token);
-            var line = await connection.ReadLineAsync(wait.Token);
-            await written;
-            return line is null ? null : JsonSerializer.Deserialize<ControlResponse>(line, Json.Options);
+            while (true)
+            {
+                var line = await connection.ReadLineAsync(wait.Token);
+                if (line is null)
+                    return null;
+                var response = JsonSerializer.Deserialize<ControlResponse>(line, Json.Options);
+                if (response?.Progress is { } step && response.Launch is null)
+                {
+                    progress?.Report(step);
+                    continue;
+                }
+                await written;
+                return response;
+            }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {

@@ -4,6 +4,8 @@ using Microsoft.Extensions.Logging;
 using Nexus.Manager.AddIn;
 using Nexus.Manager.Commands;
 using Nexus.Manager.Config;
+using Nexus.Manager.Credentials;
+using Nexus.Manager.Launch;
 using Nexus.Manager.Control;
 using Nexus.Manager.Pipes;
 using Nexus.Manager.Registry;
@@ -34,6 +36,16 @@ public static class ManagerServices
         builder.Services.AddSingleton<SessionCommands>();
         builder.Services.AddSingleton(_ => ConfigStore.FromEnvironment());
         builder.Services.AddSingleton<AutoEnabler>();
+        builder.Services.AddSingleton(_ => CredentialStores.ForThisMachine());
+        builder.Services.AddSingleton<ISessionLauncher>(_ =>
+            OperatingSystem.IsWindows() ? new WmiSessionLauncher() : new UnsupportedSessionLauncher());
+        builder.Services.AddSingleton<IPortProbe, TcpPortProbe>();
+        builder.Services.AddSingleton(sp => new LaunchService(
+            sp.GetRequiredService<ConfigStore>(), sp.GetRequiredService<ICredentialStore>(),
+            sp.GetRequiredService<ISessionLauncher>(), sp.GetRequiredService<SessionRegistry>(),
+            sp.GetRequiredService<AddInConnections>(), names, sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<IPortProbe>(), null, sp.GetRequiredService<ILogger<LaunchService>>()));
+        builder.Services.AddSingleton<SessionLaunches>();
         builder.Services.AddSingleton(_ => ManagerWindowOptions.FromEnvironment());
         builder.Services.AddSingleton<ManagerWindow>();
         builder.Services.AddSingleton<ManagerHost>();

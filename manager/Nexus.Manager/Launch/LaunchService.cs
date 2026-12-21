@@ -379,8 +379,17 @@ public sealed class LaunchService(
     /// Owner only, while it owns the pipe: takes over the launches recorded by an earlier owner, then keeps every
     /// launch's process tree up to date (new helpers, exits) and notices launched E3D that the person closed.
     /// </summary>
-    public async Task MaintainAsync(string storePath, CancellationToken ct)
+    public async Task MaintainAsync(string? storePath, CancellationToken ct)
     {
+        try
+        {
+            storePath ??= Path.Combine(RunRoot(config.Load()), "launches.json");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            log.LogWarning("Cannot read {Config}: launches of earlier Managers are not taken over ({Error})", config.Path, e.Message);
+            storePath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(config.Path))!, "run", "launches.json");
+        }
         store = new LaunchStore(storePath);
         foreach (var record in store.Load().Where(r => !launches.ContainsKey(r.LaunchId)))
         {

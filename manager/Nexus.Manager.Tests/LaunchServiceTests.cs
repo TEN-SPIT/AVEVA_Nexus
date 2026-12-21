@@ -82,19 +82,21 @@ public sealed class LaunchServiceTests : IDisposable
     [Fact]
     public async Task Waits_while_Nexus_is_off_or_the_module_not_read_yet()
     {
+        var enabledAt = DateTimeOffset.MaxValue;
         PlayE3d(id => LaunchFixture.Registered(id, null, enabled: false), afterMs: 50, then: _ =>
         {
             Thread.Sleep(150);
             registry.Touch("s-launched", s => s with { Module = "DESIGN" });
             Thread.Sleep(150);
+            enabledAt = DateTimeOffset.UtcNow;
             registry.Touch("s-launched", s => s with { Enabled = true, Port = 5333, BaseUrl = "http://localhost:5333" });
         });
 
-        var outcome = await service.StartAsync(new LaunchRequest("Car"), new Collect(progress), CancellationToken.None);
+        var outcome = await service.StartAsync(new LaunchRequest("Car"), null, CancellationToken.None);
 
         Assert.True(outcome.Ok, outcome.Message);
-        lock (progress)
-            Assert.Contains(progress, p => p.Message.Contains("Nexus off"));
+        Assert.True(DateTimeOffset.UtcNow >= enabledAt);
+        Assert.True(outcome.Session!.Enabled);
     }
 
     [Fact]
