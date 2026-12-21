@@ -14,7 +14,7 @@ namespace Nexus.Tests
     {
         sealed class FakeLogFiles : ILogFiles
         {
-            public string Path = "C:/fake/logs/a.log";
+            public string Path = "C:/Temp/logs/a.log";
             public string Text = "printed by E3D";
             public int Deleted;
             public bool ReadThrows;
@@ -327,7 +327,7 @@ namespace Nexus.Tests
                 var logs = new FakeLogFiles();
                 var r = Service(m, logs).Run(Req("!!a = 1", true));
                 var lines = m.RunUnits.SelectMany(u => u.Lines).ToList();
-                Check.Equal("ALPHA LOG /C:/fake/logs/a.log", lines.First(), "start");
+                Check.Equal("ALPHA LOG /C:/Temp/logs/a.log", lines.First(), "start");
                 Check.Equal("ALPHA LOG END", lines.Last(), "end");
                 Check.Equal("printed by E3D", r.Log, "log");
                 Check.Equal(1, logs.Deleted, "read and deleted once");
@@ -359,7 +359,7 @@ namespace Nexus.Tests
             Program.Run("GuardedRun_skips_the_capture_when_the_log_path_has_spaces", () => Writable(() =>
             {
                 var m = Model();
-                var spaced = new FakeLogFiles { Path = "C:/with space/a.log" };
+                var spaced = new FakeLogFiles { Path = "C:/Temp/with space/a.log" };
                 var r = Service(m, spaced).Run(Req("!!a = 1", true));
                 Check.Equal("(not captured: temp path has spaces)", r.Log, "message");
                 Check.Equal(1, m.RunUnits.Count, "no wrap");

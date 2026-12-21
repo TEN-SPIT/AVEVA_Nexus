@@ -51,7 +51,7 @@ namespace Nexus.Tests
                 Check.Equal("run_pml", (string)first["tool"], "tool");
                 Check.Equal(64, ((string)first["script_sha256"]).Length, "sha length");
                 Check.True(((string)first["script_sha256"]).All(c => "0123456789abcdef".IndexOf(c) >= 0), "sha hex");
-                Check.True(System.Text.RegularExpressions.Regex.IsMatch((string)first["ts"], @"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$"), "ts iso seconds utc like python");
+                Check.True(System.Text.RegularExpressions.Regex.IsMatch((string)first["ts"], @"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\+00:00$"), "ts iso seconds utc like python");
                 var second = ParseRaw(lines[1]);
                 Check.Equal("saved", (string)second["detail"], "detail");
                 Check.True(second["script_sha256"] == null, "no script keys without script");
@@ -101,9 +101,9 @@ namespace Nexus.Tests
 
             Program.Run("AuditLog_path_for_uses_env_override_then_localappdata", () =>
             {
-                Check.Equal(@"C:\x\a.jsonl", AuditLog.PathFor(n => n == "NEXUS_AUDIT_LOG" ? @"C:\x\a.jsonl" : null), "explicit");
-                Check.Equal(Path.Combine(@"C:\L", "NexusMCP", "audit.jsonl"),
-                    AuditLog.PathFor(n => n == "LOCALAPPDATA" ? @"C:\L" : null), "default");
+                Check.Equal(@"C:\Temp\a.jsonl", AuditLog.PathFor(n => n == "NEXUS_AUDIT_LOG" ? @"C:\Temp\a.jsonl" : null), "explicit");
+                Check.Equal(Path.Combine(@"C:\Users\x", "NexusMCP", "audit.jsonl"),
+                    AuditLog.PathFor(n => n == "LOCALAPPDATA" ? @"C:\Users\x" : null), "default");
             });
 
             Program.Run("AuditLog_appends_while_another_process_holds_the_file_open", () => WithTempLog(path =>
