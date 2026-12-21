@@ -82,6 +82,7 @@ public static class CommandLine
             .WithTools<SessionTools>()
             .WithTools<ElementTools>()
             .WithTools<EditTools>()
+            .WithTools<AuditTools>()
             .WithTools<LaunchTools>()
             .WithResources<NexusResources>();
         return builder.Build().RunAsync();

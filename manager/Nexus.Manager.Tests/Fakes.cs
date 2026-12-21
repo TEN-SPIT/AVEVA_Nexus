@@ -62,6 +62,9 @@ public sealed class FakeAddIn : IAsyncDisposable
     /// <summary>Route ("/api/Session/Info") to (status, envelope JSON). Unknown routes get Nexus's 404.</summary>
     public ConcurrentDictionary<string, (int Status, string Body)> Routes { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Answers before <see cref="Routes"/> when it returns a value: for fakes that compute their answer.</summary>
+    public Func<RecordedRequest, (int Status, string Body)?>? Handler { get; set; }
+
     public void Ok(string path, string dataJson) => Routes[path] = (200, $$"""{"Success":true,"Data":{{dataJson}}}""");
 
     public static int FreePort()
@@ -93,9 +96,12 @@ public sealed class FakeAddIn : IAsyncDisposable
             using var reader = new StreamReader(context.Request.InputStream);
             var text = await reader.ReadToEndAsync();
             var path = context.Request.Url!.AbsolutePath;
-            Requests.Enqueue(new RecordedRequest(context.Request.HttpMethod, path, context.Request.Url.Query,
-                context.Request.Headers["X-Nexus-Token"], text.Length > 0 ? JsonNode.Parse(text) : null));
-            var (status, body) = Routes.TryGetValue(path, out var route)
+            var recorded = new RecordedRequest(context.Request.HttpMethod, path, context.Request.Url.Query,
+                context.Request.Headers["X-Nexus-Token"], text.Length > 0 ? JsonNode.Parse(text) : null);
+            Requests.Enqueue(recorded);
+            var (status, body) = Handler?.Invoke(recorded) is { } computed
+                ? computed
+                : Routes.TryGetValue(path, out var route)
                 ? route
                 : (404, $$"""{"Success":false,"Error":"Route Not Found. Module '{{path}}' not supported."}""");
             var bytes = Encoding.UTF8.GetBytes(body);
