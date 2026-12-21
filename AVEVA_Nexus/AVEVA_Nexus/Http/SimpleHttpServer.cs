@@ -17,7 +17,25 @@ namespace AVEVA_Nexus.Http
         private HttpListener _listener;
         private CancellationTokenSource _cts;
 
-        public static string Prefix = "http://localhost:5000/";
+        public const string DefaultPrefix = "http://localhost:5000/";
+
+        static string _prefix = DefaultPrefix;
+        static bool _prefixIsExplicit;
+
+        // Address the gateway listens on (or will listen on at the next Start). Setting it (SetPrefix from PML, the
+        // NEXUS_PORT autostart) makes it explicit: Start binds exactly that. Left unset, Start picks a free loopback
+        // port when NEXUS_PORT is not set either (see PortSelection) and Prefix then reports the address chosen.
+        public static string Prefix
+        {
+            get { return Volatile.Read(ref _prefix); }
+            set
+            {
+                Volatile.Write(ref _prefix, value);
+                _prefixIsExplicit = true;
+            }
+        }
+
+        public static bool PrefixIsExplicit { get { return _prefixIsExplicit; } }
 
         // Shared secret expected in the X-Nexus-Token header (env NEXUS_TOKEN).
         private static string Token =>
@@ -50,17 +68,28 @@ namespace AVEVA_Nexus.Http
                 return;
             }
 
-            // Exact loopback host: "+", "*" or a lookalike such as localhost.example.com is not local.
-            bool localOnly = RequestGuards.IsLocalPrefix(Prefix);
+            HttpListener listener;
+            if (PortSelection.ShouldPickFreePort(_prefixIsExplicit, Environment.GetEnvironmentVariable("NEXUS_PORT")))
+            {
+                // Nobody chose an address: a free loopback port (several E3D sessions no longer fight over 5000).
+                string chosen;
+                listener = PortSelection.StartOnFreePort(
+                    PortSelection.PickFreeLoopbackPort, StartListener, PortSelection.MaxAttempts, out chosen);
+                Volatile.Write(ref _prefix, chosen);   // reported by Prefix, still not explicit
+            }
+            else
+            {
+                // Exact loopback host: "+", "*" or a lookalike such as localhost.example.com is not local.
+                bool localOnly = RequestGuards.IsLocalPrefix(Prefix);
 
-            if (!localOnly && string.IsNullOrEmpty(Token))
-                throw new InvalidOperationException(
-                    "NEXUS_TOKEN must be set when listening on non-local prefixes.");
+                if (!localOnly && string.IsNullOrEmpty(Token))
+                    throw new InvalidOperationException(
+                        "NEXUS_TOKEN must be set when listening on non-local prefixes.");
+
+                listener = StartListener(Prefix);   // throws if the port is taken; the fields below are only set on success
+            }
 
             var cts = new CancellationTokenSource();
-            var listener = new HttpListener();
-            listener.Prefixes.Add(Prefix);
-            listener.Start();   // throws if the port is taken; the fields below are only set on success
 
             _cts = cts;
             _listener = listener;
@@ -70,6 +99,22 @@ namespace AVEVA_Nexus.Http
             Task.Run(() => ListenLoop(listener, cts));
 
             Console.WriteLine( "HTTP Server Started : " + Prefix);
+        }
+
+        static HttpListener StartListener(string prefix)
+        {
+            var listener = new HttpListener();
+            try
+            {
+                listener.Prefixes.Add(prefix);
+                listener.Start();
+                return listener;
+            }
+            catch
+            {
+                try { listener.Close(); } catch { }
+                throw;
+            }
         }
 
         public void Stop()

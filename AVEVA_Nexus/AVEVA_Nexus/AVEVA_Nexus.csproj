@@ -158,6 +158,16 @@
     <Compile Include="Services\QueryService.cs" />
     <Compile Include="Validation\PmlInputValidator.cs" />
     <Compile Include="Validation\RequestGuards.cs" />
+    <Compile Include="Http\PortSelection.cs" />
+    <Compile Include="Integration\ManagerClient.cs" />
+    <Compile Include="Config\AutoStartPolicy.cs" />
+    <!-- Pipe protocol shared with the Nexus Manager (also built as src\Nexus.Contracts\Nexus.Contracts.csproj). -->
+    <Compile Include="..\..\src\Nexus.Contracts\ManagerProtocol.cs">
+      <Link>Contracts\ManagerProtocol.cs</Link>
+    </Compile>
+    <Compile Include="..\..\src\Nexus.Contracts\ManagerMessages.cs">
+      <Link>Contracts\ManagerMessages.cs</Link>
+    </Compile>
   </ItemGroup>
   <ItemGroup>
     <Content Include="E3DInstallationDir\DesignAddins.xml" />

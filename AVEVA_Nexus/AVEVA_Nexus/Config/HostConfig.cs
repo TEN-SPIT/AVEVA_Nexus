@@ -47,6 +47,11 @@ namespace AVEVA_Nexus.Config
             Console.WriteLine("Nexus dispatch mode: " + AvevaGate.Mode);
             _host.Start();
 
+            // Register with the Nexus Manager, if one runs (background thread: never blocks or throws here; it
+            // retries every 10 s when there is no Manager). Prefix is now the address really bound.
+            ManagerClient.StartForHost(SimpleHttpServer.Prefix, AvevaGate.Mode == "ui-thread",
+                AVEVA_Nexus.Models.HealthInfo.VersionOf(typeof(HostConfig).Assembly));
+
             // Best effort: take the real databases into the guard now (all Blocked) so the panel and the first
             // request see them. A failure here never stops Nexus: the guard also starts lazily on first use.
             try { AVEVA_Nexus.Guard.GuardStartup.EnsureStarted(Providers.Create()); }
@@ -64,6 +69,8 @@ namespace AVEVA_Nexus.Config
         public void Stop()
         {
             AVEVA_Nexus.Guard.HostConfigGuard.EnsureOutsideRun("Stop");
+            // Tell the Nexus Manager first (bye), while the listener still answers. Never throws.
+            ManagerClient.StopCurrent();
             // Permissions die with the Nexus session even if stopping the listener throws: nothing stays granted,
             // the panel's cookies are void, and the next Start re-reads the databases.
             AVEVA_Nexus.Guard.GuardStartup.StopSession(
@@ -98,6 +105,7 @@ namespace AVEVA_Nexus.Config
         }
 
         // Address the gateway listens on (or will listen on at the next Start), e.g. "http://localhost:5001/".
+        // Without SetPrefix or NEXUS_PORT, Start picks a free loopback port and this reports it once started.
         [PMLNetCallable()]
         public string Prefix()
         {

@@ -21,7 +21,17 @@ namespace AVEVA_Nexus.Config
         public static void SetWritable(bool writable)
         {
             Environment.SetEnvironmentVariable(VariableName, writable ? "0" : "1");
+            // Lets the Nexus Manager client report the new mode right away. A handler never breaks the switch.
+            Action changed = Changed;
+            if (changed != null)
+            {
+                try { changed(); }
+                catch (Exception ex) { try { AVEVA_Nexus.Logging.NexusLogger.Error(ex); } catch { } }
+            }
         }
+
+        // Raised after SetWritable (whatever the previous mode was).
+        public static event Action Changed;
 
         public static void EnsureWritable()
         {

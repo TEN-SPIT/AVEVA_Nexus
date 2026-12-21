@@ -37,6 +37,10 @@ $pure = Get-ChildItem $src -Recurse -Filter *.cs |
         -not ($excluded | Where-Object { $rel -eq $_ -or ($_.EndsWith('\') -and $rel.StartsWith($_)) })
     } |
     ForEach-Object { $_.FullName }
+# Pipe protocol shared with the Nexus Manager (compiled into the add-in as source too).
+$contracts = Get-ChildItem (Join-Path $repo 'src\Nexus.Contracts') -Recurse -Filter *.cs |
+    Where-Object { $_.FullName -notmatch '\\(obj|bin)\\' } | ForEach-Object { $_.FullName }
+$pure = @($pure) + @($contracts)
 $tests = (Get-ChildItem (Join-Path $repo 'tests\Nexus.Tests') -Filter *.cs).FullName
 
 $exe = Join-Path $out 'Nexus.Tests.exe'
