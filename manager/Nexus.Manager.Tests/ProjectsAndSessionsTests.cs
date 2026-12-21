@@ -148,6 +148,12 @@ public sealed class ProcessTreeTests
     [Fact]
     public void The_snapshot_sees_this_process_and_its_parent()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            // The Toolhelp snapshot is Windows-only; elsewhere the tree is empty and nothing is ever stopped by it.
+            Assert.Empty(ProcessTree.Snapshot());
+            return;
+        }
         var me = ProcessTree.Snapshot().Single(e => e.Pid == Environment.ProcessId);
         Assert.True(me.ParentPid > 0);
     }
