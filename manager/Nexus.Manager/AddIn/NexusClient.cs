@@ -17,7 +17,7 @@ public sealed class NexusClient : IDisposable
 {
     public const string TokenHeader = "X-Nexus-Token";
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan ReadTimeout = TimeSpan.FromSeconds(180); // as the Python MCP: long enough for the add-in to answer 503 "gate busy" itself
 
     private static readonly Dictionary<int, string> StatusHints = new()
     {
