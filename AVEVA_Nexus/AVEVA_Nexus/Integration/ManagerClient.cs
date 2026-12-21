@@ -19,13 +19,20 @@ using System.Threading.Tasks;
 namespace AVEVA_Nexus.Integration
 {
     // Registers this E3D session with the Nexus Manager over its named pipe (docs/manager/protocol.md): register when
-    // connected, heartbeat every 5 s, update when the module, MDB or read-only mode changed, bye on stop. Everything
-    // runs on a background thread and nothing here can block or throw into E3D: with no Manager the add-in works as
-    // before (HTTP only) and the client retries every 10 s, so a Manager started later still learns about the session.
+    // connected, heartbeat every 5 s, update when the module, MDB, read-only mode or (v2) the HTTP listener changed,
+    // bye on stop. Everything runs on a background thread and nothing here can block or throw into E3D: with no
+    // Manager the add-in works as before (HTTP only) and the client retries every 10 s, so a Manager started later
+    // still learns about the session.
+    //
+    // Protocol v2: the client starts when the add-in loads (presence), whether the HTTP listener runs or not, and
+    // answers the Manager's `command` lines (enable, disable, setWritable, panelLink) through Options.HandleCommand
+    // with a `result` line, followed by an `update` when the state changed. A command holds the pipe reader for at
+    // most Options.CommandTimeoutMs; a handler that throws or hangs never stops the client.
     //
     // E3D is only read through Options.BuildRegister / Options.ReadState, which production wires to SessionService
     // (so to the provider and AvevaGate, like any request), always from this client's threads, never from E3D's.
     // Heartbeats never wait for E3D: the state is re-read on a separate worker, at most one at a time.
+    // Options.ReadLocal (listener and read-only mode) does not touch E3D and is read on every check.
     //
     // Pure logic: no Aveva.* references (it is compiled by the unit-test runner).
     public sealed class ManagerClient
@@ -43,6 +50,34 @@ namespace AVEVA_Nexus.Integration
             }
         }
 
+        // What `update` reports besides SessionState, read without touching E3D (protocol v2).
+        public sealed class LocalState
+        {
+            public bool Enabled;
+            public int? Port;
+            public string BaseUrl;
+            public string Token;
+            public bool Writable;
+        }
+
+        // Everything `register` / `update` report, as last sent.
+        sealed class Snapshot
+        {
+            public string Module;
+            public string Mdb;
+            public bool Writable;
+            public bool Enabled;
+            public int? Port;
+            public string BaseUrl;
+            public string Token;
+
+            public bool SameAs(Snapshot other)
+            {
+                return other != null && Module == other.Module && Mdb == other.Mdb && Writable == other.Writable
+                    && Enabled == other.Enabled && Port == other.Port && BaseUrl == other.BaseUrl && Token == other.Token;
+            }
+        }
+
         public sealed class Options
         {
             // Opens a connection to the Manager; throws (or returns null) when it is not there. Required.
@@ -51,6 +86,13 @@ namespace AVEVA_Nexus.Integration
             public Func<RegisterMessage> BuildRegister;
             // Current module/MDB/mode, read after each heartbeat; null (or a null result) means "skip this time".
             public Func<SessionState> ReadState;
+            // Listener and read-only mode, read without E3D (cheap, on the client's threads). Null: the listener
+            // fields stay as registered and Writable comes from ReadState (phase 1).
+            public Func<LocalState> ReadLocal;
+            // Runs a Manager `command` and returns its result (production: ManagerCommandHandler.Handle). Called on
+            // a worker thread; null answers every command ok:false.
+            public Func<CommandMessage, ResultMessage> HandleCommand;
+            public int CommandTimeoutMs = ManagerProtocol.CommandTimeoutSeconds * 1000;
             public int HeartbeatMs = ManagerProtocol.HeartbeatSeconds * 1000;
             public int ReconnectMs = ManagerProtocol.ReconnectSeconds * 1000;
         }
@@ -66,13 +108,16 @@ namespace AVEVA_Nexus.Integration
         readonly string _sessionId;
         readonly ManualResetEvent _stopEvent = new ManualResetEvent(false);
         readonly AutoResetEvent _refreshNow = new AutoResetEvent(false);
-        readonly object _write = new object();   // guards _stream, _registered, _stopped, _last, _thread
+        readonly object _write = new object();   // guards _stream, _registered, _stopped, _e3d, _sent, _thread
         Stream _stream;
         bool _registered;
         bool _stopped;
-        SessionState _last;
+        SessionState _e3d;   // last module/MDB/mode read from E3D (or registered)
+        Snapshot _sent;      // last state sent (register or update)
         Thread _thread;
         int _refreshing;
+        int _commandsRunning;
+        int _commandsHandled;
         int _connectAttempts;
         int _registrations;
         string _lastNote;
@@ -88,6 +133,7 @@ namespace AVEVA_Nexus.Integration
         public bool IsRegistered { get { lock (_write) return _stream != null && _registered; } }
         public int ConnectAttempts { get { return Volatile.Read(ref _connectAttempts); } }
         public int Registrations { get { return Volatile.Read(ref _registrations); } }
+        public int CommandsHandled { get { return Volatile.Read(ref _commandsHandled); } }
         // Text of the last `error` the Manager sent, for diagnostics.
         public string LastManagerError { get; private set; }
 
@@ -125,7 +171,7 @@ namespace AVEVA_Nexus.Integration
             catch (Exception ex) { Log(ex); }
         }
 
-        // Asks for the session state to be re-read now (an `update` follows if it changed).
+        // Asks for the session state (E3D and listener) to be re-read now (an `update` follows if it changed).
         public void RequestRefresh()
         {
             try { _refreshNow.Set(); } catch (ObjectDisposedException) { }
@@ -174,6 +220,8 @@ namespace AVEVA_Nexus.Integration
                 if (_stopped) { Dispose(stream); return; }
                 _stream = stream;
                 _registered = false;
+                _e3d = null;
+                _sent = null;
             }
             var disconnected = new ManualResetEvent(false);
             try
@@ -181,10 +229,20 @@ namespace AVEVA_Nexus.Integration
                 StartReader(stream, disconnected);
 
                 RegisterMessage register = BuildRegister();
-                if (!Send(register, true)) return;
+                lock (_write)
+                {
+                    if (!Send(register, true)) return;
+                    _e3d = new SessionState { Module = register.Module, Mdb = register.Mdb, Writable = register.Writable };
+                    _sent = new Snapshot
+                    {
+                        Module = register.Module, Mdb = register.Mdb, Writable = register.Writable,
+                        Enabled = register.Enabled, Port = register.Port, BaseUrl = register.BaseUrl, Token = register.Token,
+                    };
+                }
                 Interlocked.Increment(ref _registrations);
-                lock (_write) _last = new SessionState { Module = register.Module, Mdb = register.Mdb, Writable = register.Writable };
-                Note("Registered with the Nexus Manager: session " + _sessionId + ", port " + register.Port);
+                Note("Registered with the Nexus Manager: session " + _sessionId + (register.Enabled
+                    ? ", port " + register.Port : ", Nexus off"));
+                SendUpdateIfChanged(false);   // the listener may have started or stopped while register was built
 
                 var waits = new WaitHandle[] { _stopEvent, disconnected, _refreshNow };
                 var clock = Stopwatch.StartNew();
@@ -199,6 +257,7 @@ namespace AVEVA_Nexus.Integration
                         nextHeartbeat = clock.ElapsedMilliseconds + _options.HeartbeatMs;
                         if (!Send(new HeartbeatMessage { SessionId = _sessionId }, false)) break;
                     }
+                    SendUpdateIfChanged(false);
                     StartRefresh();
                 }
             }
@@ -243,18 +302,10 @@ namespace AVEVA_Nexus.Integration
                         if (state == null) return;
                         lock (_write)
                         {
-                            if (state.SameAs(_last)) return;
-                            if (Send(new UpdateMessage
-                            {
-                                SessionId = _sessionId,
-                                Module = state.Module,
-                                Mdb = state.Mdb,
-                                Writable = state.Writable,
-                            }, false))
-                            {
-                                _last = state;
-                            }
+                            if (_e3d == null) return;   // not registered on this connection (yet)
+                            _e3d = state;
                         }
+                        SendUpdateIfChanged(false);
                     }
                     catch (Exception ex) { Note("Nexus Manager: session state not read (" + ex.Message + ")"); }
                     finally { Volatile.Write(ref _refreshing, 0); }
@@ -264,6 +315,118 @@ namespace AVEVA_Nexus.Integration
             {
                 Volatile.Write(ref _refreshing, 0);
                 Log(ex);
+            }
+        }
+
+        // Sends `update` with the whole current state when it differs from what was last sent. While a command runs
+        // only the command sends it (after its `result`), so the Manager always sees the result first.
+        void SendUpdateIfChanged(bool fromCommand)
+        {
+            try
+            {
+                LocalState local = ReadLocal();
+                lock (_write)
+                {
+                    if (!fromCommand && Volatile.Read(ref _commandsRunning) > 0) return;
+                    if (_e3d == null || _sent == null) return;
+                    Snapshot now = new Snapshot { Module = _e3d.Module, Mdb = _e3d.Mdb, Writable = _e3d.Writable };
+                    if (local != null)
+                    {
+                        now.Writable = local.Writable;
+                        now.Enabled = local.Enabled;
+                        now.Port = local.Enabled ? local.Port : null;
+                        now.BaseUrl = local.Enabled ? local.BaseUrl : null;
+                        now.Token = local.Enabled ? local.Token : null;
+                    }
+                    else
+                    {
+                        now.Enabled = _sent.Enabled;
+                        now.Port = _sent.Port;
+                        now.BaseUrl = _sent.BaseUrl;
+                        now.Token = _sent.Token;
+                    }
+                    if (now.SameAs(_sent)) return;
+                    if (Send(new UpdateMessage
+                    {
+                        SessionId = _sessionId,
+                        Module = now.Module,
+                        Mdb = now.Mdb,
+                        Writable = now.Writable,
+                        Enabled = now.Enabled,
+                        Port = now.Port,
+                        BaseUrl = now.BaseUrl,
+                        Token = now.Token,
+                    }, false))
+                    {
+                        _sent = now;
+                    }
+                }
+            }
+            catch (Exception ex) { Log(ex); }
+        }
+
+        LocalState ReadLocal()
+        {
+            Func<LocalState> read = _options.ReadLocal;
+            if (read == null) return null;
+            try { return read(); }
+            catch (Exception ex)
+            {
+                Note("Nexus Manager: listener state not read (" + ex.Message + ")");
+                return null;
+            }
+        }
+
+        // A `command` from the Manager, on the pipe reader: run it (at most CommandTimeoutMs), write the `result`,
+        // then the `update` if the state changed. Never throws.
+        void RunCommand(CommandMessage command)
+        {
+            Interlocked.Increment(ref _commandsRunning);
+            ResultMessage result;
+            try
+            {
+                result = Execute(command);
+            }
+            catch (Exception ex)
+            {
+                result = new ResultMessage { Ok = false, Message = ex.Message };
+            }
+            try
+            {
+                if (result == null) result = new ResultMessage { Ok = false, Message = "no result" };
+                result.Id = command.Id;
+                if (!result.Ok) Note("Nexus Manager command " + command.Command + " failed: " + result.Message);
+                Send(result, false);
+            }
+            catch (Exception ex) { Log(ex); }
+            finally
+            {
+                Interlocked.Decrement(ref _commandsRunning);
+                Interlocked.Increment(ref _commandsHandled);
+            }
+            SendUpdateIfChanged(true);
+        }
+
+        ResultMessage Execute(CommandMessage command)
+        {
+            Func<CommandMessage, ResultMessage> handler = _options.HandleCommand;
+            if (handler == null)
+                return new ResultMessage { Ok = false, Message = "this add-in does not accept commands" };
+            Task<ResultMessage> run = Task.Run(() => handler(command));
+            try
+            {
+                if (!run.Wait(Math.Max(0, _options.CommandTimeoutMs)))
+                {
+                    // Observed later so a late failure is not an unobserved task exception.
+                    run.ContinueWith(t => { var ignored = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+                    return new ResultMessage { Ok = false, Message = ManagerCommandHandler.TimeoutMessage };
+                }
+                return run.Result;
+            }
+            catch (AggregateException ex)
+            {
+                Exception inner = ex.GetBaseException();
+                return new ResultMessage { Ok = false, Message = inner.Message };
             }
         }
 
@@ -312,7 +475,7 @@ namespace AVEVA_Nexus.Integration
             return JsonConvert.SerializeObject(message, Wire);
         }
 
-        // Reads the Manager's lines (ack, error) until the pipe closes, then signals `disconnected`. The pipe is
+        // Reads the Manager's lines (ack, error, command) until the pipe closes, then signals `disconnected`. The pipe is
         // opened for asynchronous I/O (see DefaultConnector), so this pending read does not hold up the writes.
         void StartReader(Stream stream, ManualResetEvent disconnected)
         {
@@ -360,8 +523,26 @@ namespace AVEVA_Nexus.Integration
                     LastManagerError = (string)message["message"];
                     NexusLogger.Info("Nexus Manager error: " + LastManagerError);
                 }
+                else if (type == ManagerMessageTypes.Command)
+                {
+                    CommandMessage command;
+                    try { command = message.ToObject<CommandMessage>(JsonSerializer.Create(Wire)); }
+                    catch (Exception ex)
+                    {
+                        command = new CommandMessage { Id = SafeString(message["id"]) };
+                        Send(new ResultMessage { Id = command.Id, Ok = false, Message = "unreadable command (" + ex.Message + ")" }, false);
+                        return;
+                    }
+                    RunCommand(command);
+                }
             }
             catch (Exception ex) { Note("Nexus Manager sent an unreadable line (" + ex.Message + ")"); }
+        }
+
+        static string SafeString(JToken token)
+        {
+            try { return token == null || token.Type == JTokenType.Null ? null : token.ToString(); }
+            catch { return null; }
         }
 
         // Logs a state change once (not every 10 s while the Manager is absent).
@@ -439,7 +620,8 @@ namespace AVEVA_Nexus.Integration
         }
 
         // The register message. readInfo is SessionService.Info in production (it goes through AvevaGate); when it
-        // fails the session still registers, with project/mdb/module/user/e3dVersion null.
+        // fails the session still registers, with project/mdb/module/user/e3dVersion null. prefix: the address the
+        // HTTP listener is bound to, or null while it is off (enabled false; port, baseUrl and token null).
         public static RegisterMessage BuildRegister(string sessionId, Func<SessionInfo> readInfo,
             Func<string, string> environment, int pid, string prefix, bool graphical, Func<bool> isWritable,
             string addinVersion)
@@ -452,18 +634,17 @@ namespace AVEVA_Nexus.Integration
             try { writable = info != null ? !info.ReadOnly : isWritable(); }
             catch (Exception ex) { Log(ex); }
 
-            int port = 0;
-            try { port = RequestGuards.PortOfPrefix(prefix); }
-            catch (Exception ex) { Log(ex); }
+            LocalState listener = ListenerState(prefix, environment, writable);
 
             return new RegisterMessage
             {
                 SessionId = sessionId,
                 LaunchId = EmptyToNull(environment(ManagerProtocol.LaunchIdVariable)),
                 Pid = pid,
-                Port = port,
-                BaseUrl = PortSelection.BaseUrlOf(prefix),
-                Token = EmptyToNull(environment("NEXUS_TOKEN")),
+                Enabled = listener.Enabled,
+                Port = listener.Port,
+                BaseUrl = listener.BaseUrl,
+                Token = listener.Token,
                 Project = info == null ? null : info.Project,
                 Mdb = info == null ? null : info.Mdb,
                 Module = info == null ? null : info.Module,
@@ -475,45 +656,160 @@ namespace AVEVA_Nexus.Integration
             };
         }
 
+        // Listener fields for a prefix (null: off, every address field null).
+        public static LocalState ListenerState(string prefix, Func<string, string> environment, bool writable)
+        {
+            var state = new LocalState { Writable = writable };
+            if (prefix == null) return state;
+            state.Enabled = true;
+            try { state.Port = RequestGuards.PortOfPrefix(prefix); }
+            catch (Exception ex) { Log(ex); }
+            state.BaseUrl = PortSelection.BaseUrlOf(prefix);
+            try { state.Token = EmptyToNull(environment("NEXUS_TOKEN")); }
+            catch (Exception ex) { Log(ex); }
+            return state;
+        }
+
         static string EmptyToNull(string value)
         {
             return string.IsNullOrEmpty(value) ? null : value;
         }
 
-        // ---- The process-wide client of the running HTTP listener ---------------------------------------------
+        // ---- The process-wide client of this add-in -------------------------------------------------------------
+        //
+        // One client and one session id per add-in load (protocol v2). StartPresence starts it when E3D loads the
+        // add-in; HostConfig.Start / Stop report the listener through ListenerStarted / ListenerStopped, which send an
+        // `update`. Without presence (NEXUS_AUTOSTART=0, or a host that never called StartPresence) the listener
+        // start creates the client and its stop sends bye, as in phase 1.
 
         static readonly object CurrentLock = new object();
         static ManagerClient _current;
+        static bool _presence;
+        static string _processSessionId;
+        static string _listenerPrefix;   // null while the HTTP listener is off
+        static bool _listenerGraphical;
+        static SynchronizationContext _uiContext;
 
         public static ManagerClient Current { get { return Volatile.Read(ref _current); } }
 
-        // Called by HostConfig.Start() once the listener runs. A new session id per listener start; a second call
-        // while a client runs (Start on a running gateway) does nothing. Never throws.
-        public static void StartForHost(string prefix, bool graphical, string addinVersion)
+        // The UI context captured at add-in load (graphical session), or null.
+        public static SynchronizationContext UiContext { get { return Volatile.Read(ref _uiContext); } }
+
+        // The prefix reported to the Manager while the listener runs, else null.
+        public static string ListenerPrefix { get { return Volatile.Read(ref _listenerPrefix); } }
+
+        public static string ProcessSessionId
         {
-            try
+            get
             {
                 lock (CurrentLock)
                 {
-                    if (_current != null) return;
-                    Func<string, string> environment = Environment.GetEnvironmentVariable;
-                    string sessionId = Guid.NewGuid().ToString();
-                    int pid = Process.GetCurrentProcess().Id;
-                    var client = new ManagerClient(sessionId, new Options
+                    if (_processSessionId == null) _processSessionId = Guid.NewGuid().ToString();
+                    return _processSessionId;
+                }
+            }
+        }
+
+        // Called when E3D loads the add-in (unless NEXUS_AUTOSTART=0). ui: the context captured on E3D's interface
+        // thread (null when headless). Never throws.
+        public static void StartPresence(SynchronizationContext ui, string addinVersion,
+            Func<CommandMessage, ResultMessage> handleCommand)
+        {
+            try
+            {
+                Volatile.Write(ref _uiContext, ui);
+                lock (CurrentLock)
+                {
+                    _presence = true;
+                    if (_current != null)
                     {
-                        Connect = DefaultConnector(PipeNameFrom(environment), 1000),
-                        BuildRegister = () => BuildRegister(sessionId, () => new SessionService().Info(), environment,
-                            pid, prefix, graphical, () => !ReadOnlyMode.IsOn, addinVersion),
-                        ReadState = ReadHostState,
-                    });
-                    Volatile.Write(ref _current, client);
-                    client.Start();
+                        _current._options.HandleCommand = handleCommand;
+                        return;
+                    }
+                    StartClient(addinVersion, handleCommand);
                 }
             }
             catch (Exception ex) { Log(ex); }
         }
 
-        // Called by HostConfig.Stop() and when the add-in unloads: bye, then stop. Never throws.
+        // Called by HostConfig.Start() once the listener runs (prefix: the address really bound). Sends an
+        // `update` (presence) or starts the client (no presence). Never throws.
+        public static void ListenerStarted(string prefix, bool graphical, string addinVersion)
+        {
+            try
+            {
+                Volatile.Write(ref _listenerGraphical, graphical);
+                Volatile.Write(ref _listenerPrefix, prefix);
+                ManagerClient client;
+                lock (CurrentLock)
+                {
+                    client = _current;
+                    if (client == null)
+                    {
+                        StartClient(addinVersion, null);
+                        return;
+                    }
+                }
+                client.RequestRefresh();
+            }
+            catch (Exception ex) { Log(ex); }
+        }
+
+        // Phase-1 name of ListenerStarted.
+        public static void StartForHost(string prefix, bool graphical, string addinVersion)
+        {
+            ListenerStarted(prefix, graphical, addinVersion);
+        }
+
+        // Called by HostConfig.Stop() before the listener stops: without presence, bye now (phase 1). Never throws.
+        public static void ListenerStopping()
+        {
+            try
+            {
+                bool presence;
+                lock (CurrentLock) presence = _presence;
+                if (!presence) StopCurrent();
+            }
+            catch (Exception ex) { Log(ex); }
+        }
+
+        // Called by HostConfig.Stop() once the listener stopped: `update` with enabled false. Never throws.
+        public static void ListenerStopped()
+        {
+            try
+            {
+                Volatile.Write(ref _listenerPrefix, null);
+                ManagerClient client = Current;
+                if (client != null) client.RequestRefresh();
+            }
+            catch (Exception ex) { Log(ex); }
+        }
+
+        // Caller holds CurrentLock.
+        static void StartClient(string addinVersion, Func<CommandMessage, ResultMessage> handleCommand)
+        {
+            Func<string, string> environment = Environment.GetEnvironmentVariable;
+            string sessionId = _processSessionId ?? (_processSessionId = Guid.NewGuid().ToString());
+            int pid = Process.GetCurrentProcess().Id;
+            var client = new ManagerClient(sessionId, new Options
+            {
+                Connect = DefaultConnector(PipeNameFrom(environment), 1000),
+                BuildRegister = () => BuildRegister(sessionId, () => new SessionService().Info(), environment,
+                    pid, ListenerPrefix, IsGraphical(), () => !ReadOnlyMode.IsOn, addinVersion),
+                ReadState = ReadHostState,
+                ReadLocal = () => ListenerState(ListenerPrefix, environment, !ReadOnlyMode.IsOn),
+                HandleCommand = handleCommand,
+            });
+            Volatile.Write(ref _current, client);
+            client.Start();
+        }
+
+        static bool IsGraphical()
+        {
+            return UiContext != null || Volatile.Read(ref _listenerGraphical) || AvevaGate.Mode == "ui-thread";
+        }
+
+        // Called when the add-in unloads (and by ListenerStopping without presence): bye, then stop. Never throws.
         public static void StopCurrent()
         {
             try
@@ -523,6 +819,7 @@ namespace AVEVA_Nexus.Integration
                 {
                     client = _current;
                     Volatile.Write(ref _current, null);
+                    _presence = false;
                 }
                 if (client != null) client.Stop();
             }

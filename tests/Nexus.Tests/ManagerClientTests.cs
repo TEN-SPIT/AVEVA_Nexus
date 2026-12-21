@@ -24,7 +24,7 @@ namespace Nexus.Tests
         const int Wait = 5000;
 
         // The Manager's end of one connection: reads the add-in's JSON lines.
-        sealed class FakeManager : IDisposable
+        internal sealed class FakeManager : IDisposable
         {
             readonly NamedPipeServerStream _pipe;
             StreamReader _reader;
@@ -83,7 +83,7 @@ namespace Nexus.Tests
             }
         }
 
-        static string NewPipeName()
+        internal static string NewPipeName()
         {
             return "nexus-test-" + Guid.NewGuid().ToString("N").Substring(0, 12);
         }
@@ -115,7 +115,7 @@ namespace Nexus.Tests
             });
         }
 
-        static bool WaitUntil(Func<bool> condition, int timeoutMs = Wait)
+        internal static bool WaitUntil(Func<bool> condition, int timeoutMs = Wait)
         {
             DateTime end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
             while (DateTime.UtcNow < end)
@@ -126,7 +126,7 @@ namespace Nexus.Tests
             return condition();
         }
 
-        static Func<string, string> Env(params string[] pairs)
+        internal static Func<string, string> Env(params string[] pairs)
         {
             var map = new Dictionary<string, string>();
             for (int i = 0; i + 1 < pairs.Length; i += 2) map[pairs[i]] = pairs[i + 1];
@@ -147,7 +147,7 @@ namespace Nexus.Tests
                 Check.Equal(7, (int)m["pid"], "pid");
                 Check.Equal(true, (bool)m["graphical"], "graphical");
                 Check.True(m["launchId"] != null && m["launchId"].Type == JTokenType.Null, "launchId null, present");
-                foreach (string field in new[] { "port", "baseUrl", "token", "project", "mdb", "module", "user",
+                foreach (string field in new[] { "enabled", "port", "baseUrl", "token", "project", "mdb", "module", "user",
                                                  "e3dVersion", "writable", "addinVersion" })
                     Check.True(m[field] != null, "has " + field);
                 JObject hb = JObject.Parse(ManagerClient.Serialize(new HeartbeatMessage { SessionId = "s" }));
