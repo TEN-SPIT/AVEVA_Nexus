@@ -49,9 +49,20 @@ jobs:
           $dll = Join-Path $dir 'lib\net45\Newtonsoft.Json.dll'
           if (-not (Test-Path $dll)) { throw "Newtonsoft.Json.dll not found at $dll" }
           "NEXUS_NEWTONSOFT=$dll" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-      - name: Run tests
+      - name: Run tests (with hang dump)
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-tests.ps1
+        run: |
+          $p = Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','scripts\run-tests.ps1' -PassThru -NoNewWindow -RedirectStandardOutput out.txt
+          if (-not $p.WaitForExit(240000)) {
+            Get-Content out.txt -Tail 15
+            $t = Get-Process Nexus.Tests -ErrorAction SilentlyContinue | Select-Object -First 1
+            $cdb = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x86\cdb.exe' -ErrorAction SilentlyContinue
+            "cdb: $cdb  pid: $($t.Id)"
+            if ($cdb -and $t) { & $cdb.FullName -pv -p $t.Id -c ".loadby sos clr; ~*e !clrstack; qd" | Select-String -NotMatch '^\s*$' }
+            Stop-Process -Id $t.Id -Force -ErrorAction SilentlyContinue
+            exit 1
+          }
+          Get-Content out.txt -Tail 5
 
   csharp-unit-linux:
     name: C# unit tests (AVEVA-free subset, .NET 10 on Linux)
