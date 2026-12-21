@@ -1,0 +1,139 @@
+# Nexus Manager (phase 1)
+
+`nexus` is one local process per Windows user. Every Nexus add-in inside an E3D registers with it over a named
+pipe ([protocol.md](protocol.md)); Claude Code talks MCP (stdio) to the Manager only, and the Manager forwards
+each tool call over HTTP to the add-in of the chosen session. Each E3D has its own port, so sessions no longer
+collide on 5001, and every answer says which session it came from.
+
+```
+Claude Code --MCP stdio--> nexus mcp --HTTP--> add-in (one per E3D, own port)
+                              ^                     |
+                              +--- nexus-manager ---+  register / heartbeat / update / bye
+```
+
+Code: `manager/Nexus.Manager` (.NET 10 console app, assembly `nexus`), tests in `manager/Nexus.Manager.Tests`.
+
+## Build
+
+```
+dotnet publish manager/Nexus.Manager -c Release -r win-x64 --self-contained
+```
+
+The result is `manager/Nexus.Manager/bin/Release/net10.0/win-x64/publish/nexus.exe`. Tests run on any OS:
+`dotnet test manager`.
+
+## Register in Claude Code
+
+```
+claude mcp add nexus --scope user -- C:\path\to\nexus.exe mcp
+```
+
+Remove the old Python `nexus` server first (or give one of the two another name). Logs go to stderr only;
+`NEXUS_LOG_LEVEL` (Trace, Debug, Information, Warning...) sets how much.
+
+## Commands
+
+| command | what it does |
+|---|---|
+| `nexus mcp` | MCP server on stdio. Also runs the session registry in-process (see below). |
+| `nexus serve` | registry only, no MCP; fails if another Manager already owns the pipe. |
+| `nexus sessions` | table of the live sessions, asked to the running Manager over the control pipe. |
+| `nexus project list` | projects in the config file. |
+| `nexus project add <name> [--project P] [--mdb /M] [--module M] [--module3d M] [--user U] [--auth A] [--product P] [--init path] [--mon path]` | add or replace a project. |
+| `nexus project remove <name>` | remove a project. |
+
+## One owner, any number of `nexus mcp`
+
+Every Claude Code window starts its own `nexus mcp`, but the add-ins must register in one place:
+
+- The first Manager process to create the registration pipe (`nexus-manager`, created with
+  `PipeOptions.FirstPipeInstance`) is the **owner**. It accepts the add-ins and serves a second pipe,
+  `nexus-manager-ctl`.
+- A later process cannot create the first instance, so it is a **client**: for every tool call it asks the owner
+  for the live sessions over the control pipe (`{"op":"list"}` → `{"sessions":[...]}`, one JSON object per line)
+  and then calls the add-in over HTTP itself.
+- A client tries to become the owner every 10 s. When the owner exits (its Claude Code window closed), a client
+  takes over and the add-ins, which retry every 10 s, register with it.
+- `nexus sessions` is a control-pipe client too.
+
+Both pipes are created with `PipeOptions.CurrentUserOnly`: only processes of the same Windows user can connect.
+The control pipe hands out the session tokens, which is why it is restricted the same way. `NEXUS_MANAGER_PIPE`
+renames the registration pipe; the control pipe is always that name plus `-ctl`.
+
+The chosen session (`use_session`) belongs to each `nexus mcp` process: two Claude Code windows can work on two
+different sessions.
+
+## Session selection
+
+A tool call goes to:
+
+1. the session named in its `session` argument: a session id, a unique prefix of one, or `PROJECT/MODULE`;
+2. else the session chosen with `use_session`, while it is alive;
+3. else the only live session.
+
+Otherwise the call fails with a list of the sessions.
+
+A session disappears when its pipe closes, on `bye`, or when its process no longer exists. One that sent nothing
+for 15 s is left out of the list until its next heartbeat (a busy E3D comes back by itself).
+
+## MCP tools and resources
+
+All read-only; every tool but `list_sessions` and `use_session` takes an optional `session`. Names, arguments,
+routes and output shapes are those of the Python server (`mcp/server.py`, `mcp/ops.py`).
+
+| tool | arguments | add-in route |
+|---|---|---|
+| `list_sessions` | — | none |
+| `use_session` | `session` | none |
+| `session_info` | `session` | `GET /api/Session/Info` (plus `session`: the id that answered) |
+| `query_elements` | `type, scope, where, attributes, limit, offset, name_like, compact=true` | `POST /api/Element/Query` |
+| `count_elements` | `type, scope, where, name_like` | `POST /api/Element/Query` |
+| `get_attributes` | `refs, attributes` | `POST /api/Element/Get` |
+| `list_children` | `ref, type` | `GET /api/Element/Children` |
+| `attribute_list` | `type` | `GET /api/Element/AttributeList` |
+| `batch` | `requests` (max 50, read routes only) | `POST /api/Batch`, or one call each on an older add-in |
+| `resolve_names` | `names` | `POST /api/Element/Resolve` |
+| `element_tree` | `ref, depth=2, type, limit=500` | `GET /api/Element/Tree`, or a walk with Children |
+| `describe_element` | `ref` | Batch + AttributeList + Get |
+
+Resources: `nexus://sessions` (the list of `list_sessions`) and `nexus://guide/pml` (the PML cheat-sheet).
+
+HTTP: one client per add-in URL, 5 s to connect, 60 s to answer, `X-Nexus-Token` when the add-in registered a
+token. A dropped connection is retried once (every route here only reads). The add-in's error text is returned
+to the model as is (`Nexus 400: Unknown element type 'FOO'`).
+
+## Config file
+
+`%LOCALAPPDATA%\Nexus\config.json`, or the path in `NEXUS_CONFIG`:
+
+```json
+{
+  "projects": {
+    "DEMO": {
+      "product": "E3D",
+      "module3d": "DESIGN",
+      "module": "DESIGN",
+      "init": "C:\\Program Files (x86)\\AVEVA\\Everything3D3.1\\E3Dinit.cmd",
+      "mon": "C:\\Program Files (x86)\\AVEVA\\Everything3D3.1\\mon.exe",
+      "project": "DEMO",
+      "user": "SYSTEM",
+      "auth": "password",
+      "mdb": "/DEMO"
+    }
+  }
+}
+```
+
+The fields of `launcher/config/projects.example.json` without `port` (each session gets a free port) and without
+any password: the file holds no secret.
+
+## Not done yet
+
+- **Phase 2, launch and stop**: `start_e3d` / `stop_e3d` through the Manager (setting `NEXUS_LAUNCH_ID`),
+  `e3d_projects`, login from the Credential Manager. Projects are only stored for now.
+- **Phase 3, permissions**: write tools (`run_pml`, `pml_eval`, `call_pml_function`, `save_pml`, `save_work`,
+  sandbox) and who may grant writes. Until then they stay in the Python server.
+- `resolve_names` on an add-in without `/api/Element/Resolve` fails with a hint instead of falling back to PML
+  as the Python server does (that fallback needs a writable session).
+- The Python server's prompts and the `nexus://session`, `nexus://projects`, `nexus://attributes/{type}` and
+  `nexus://guide/safety` resources.
