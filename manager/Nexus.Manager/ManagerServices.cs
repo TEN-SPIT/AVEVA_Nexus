@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Nexus.Manager.AddIn;
 using Nexus.Manager.Control;
 using Nexus.Manager.Pipes;
 using Nexus.Manager.Registry;
@@ -30,6 +31,8 @@ public static class ManagerServices
         builder.Services.AddSingleton<ISessionSource>(sp => sp.GetRequiredService<ManagerHost>());
         builder.Services.AddHostedService(sp => sp.GetRequiredService<ManagerHost>());
         builder.Services.AddSingleton<SessionSelector>();
+        builder.Services.AddSingleton<NexusClient>();
+        builder.Services.AddSingleton<NexusOperations>();
         return builder;
     }
 }

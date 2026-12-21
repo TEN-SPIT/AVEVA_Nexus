@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Nexus.Manager.Control;
+using Nexus.Manager.Mcp;
 using Nexus.Manager.Pipes;
 using Nexus.Manager.Sessions;
 
@@ -11,6 +12,7 @@ public static class CommandLine
     private const string Usage = """
         Usage: nexus <command>
 
+          mcp                         MCP server on stdio for Claude Code (also runs the session registry)
           serve                       session registry only, no MCP (to keep it running in the background)
           sessions                    list the E3D sessions registered with the running Manager
 
@@ -23,6 +25,9 @@ public static class CommandLine
         var names = PipeNames.FromEnvironment();
         switch (args.FirstOrDefault())
         {
+            case "mcp":
+                await RunMcpAsync(names);
+                return 0;
             case "serve":
                 return await ServeAsync(names);
             case "sessions":
@@ -34,6 +39,18 @@ public static class CommandLine
                 Console.Error.WriteLine($"Unknown command '{args[0]}'.\n\n{Usage}");
                 return 1;
         }
+    }
+
+    private static Task RunMcpAsync(PipeNames names)
+    {
+        var builder = ManagerServices.CreateBuilder(names);
+        builder.Services
+            .AddMcpServer(o => o.ServerInfo = new() { Name = "nexus", Version = typeof(CommandLine).Assembly.GetName().Version!.ToString(3) })
+            .WithStdioServerTransport()
+            .WithTools<SessionTools>()
+            .WithTools<ElementTools>()
+            .WithResources<NexusResources>();
+        return builder.Build().RunAsync();
     }
 
     private static async Task<int> ServeAsync(PipeNames names)
