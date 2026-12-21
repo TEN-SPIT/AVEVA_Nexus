@@ -101,6 +101,10 @@ public sealed class ManagerWindow(
         try
         {
             var reply = await HandleAsync(context.Request, ct);
+            // A request refused before its body was read (401/403/...) leaves the body on a kept-alive connection,
+            // where the listener would read it as the next request (400). Drain it, or close the connection.
+            if (context.Request.HasEntityBody && !await DrainAsync(context.Request, ct))
+                response.KeepAlive = false;
             response.StatusCode = reply.Status;
             response.Headers["Cache-Control"] = "no-store";
             response.Headers["X-Content-Type-Options"] = "nosniff";
@@ -298,6 +302,21 @@ public sealed class ManagerWindow(
         }
         log.LogInformation("Manager window: autoEnable of project {Project} = {Value}", name, autoEnable);
         return Json(200, new JsonObject { ["ok"] = true });
+    }
+
+    /// <summary>Reads what is left of the request body (at most MaxBody bytes); false when there was more.</summary>
+    private static async Task<bool> DrainAsync(HttpListenerRequest request, CancellationToken ct)
+    {
+        var buffer = new byte[4096];
+        var total = 0;
+        int read;
+        while ((read = await request.InputStream.ReadAsync(buffer, ct)) > 0)
+        {
+            total += read;
+            if (total > MaxBody)
+                return false;
+        }
+        return true;
     }
 
     private static async Task<JsonNode?> ReadBodyAsync(HttpListenerRequest request, CancellationToken ct)
