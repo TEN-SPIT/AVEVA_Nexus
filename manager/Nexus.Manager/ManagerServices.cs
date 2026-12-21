@@ -1,0 +1,35 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Nexus.Manager.Control;
+using Nexus.Manager.Pipes;
+using Nexus.Manager.Registry;
+using Nexus.Manager.Sessions;
+
+namespace Nexus.Manager;
+
+public static class ManagerServices
+{
+    /// <summary>A host with the registry; logs go to stderr only, because stdout may carry MCP.</summary>
+    public static HostApplicationBuilder CreateBuilder(PipeNames names)
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.Logging.AddConsole(o => o.LogToStandardErrorThreshold = LogLevel.Trace);
+        builder.Logging.SetMinimumLevel(
+            Enum.TryParse<LogLevel>(Environment.GetEnvironmentVariable("NEXUS_LOG_LEVEL"), true, out var level)
+                ? level
+                : LogLevel.Information);
+        builder.Logging.AddFilter("ModelContextProtocol", LogLevel.Warning); // one line per request otherwise
+        builder.Services.Configure<ConsoleLifetimeOptions>(o => o.SuppressStatusMessages = true);
+        builder.Services.AddSingleton(names);
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<IProcessProbe, SystemProcessProbe>();
+        builder.Services.AddSingleton<SessionRegistry>();
+        builder.Services.AddSingleton<ControlClient>();
+        builder.Services.AddSingleton<ManagerHost>();
+        builder.Services.AddSingleton<ISessionSource>(sp => sp.GetRequiredService<ManagerHost>());
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<ManagerHost>());
+        builder.Services.AddSingleton<SessionSelector>();
+        return builder;
+    }
+}
