@@ -1,4 +1,4 @@
-# Nexus Manager (phase 1 + Manager window)
+# Nexus Manager (phase 1 + Manager window + write tools)
 
 `nexus` is one local process per Windows user. Every Nexus add-in inside an E3D registers with it over a named
 pipe ([protocol.md](protocol.md)); Claude Code talks MCP (stdio) to the Manager only, and the Manager forwards
@@ -89,8 +89,11 @@ for 15 s is left out of the list until its next heartbeat (a busy E3D comes back
 
 ## MCP tools and resources
 
-All read-only, and none changes a session's state; every tool but `list_sessions` and `use_session` takes an optional `session`. Names, arguments,
-routes and output shapes are those of the Python server (`mcp/server.py`, `mcp/ops.py`).
+Every tool but `list_sessions` and `use_session` takes an optional `session`. Names, arguments, routes and output
+shapes are those of the Python server (`mcp/server.py`, `mcp/ops.py`, `mcp/pml_dev.py`). No tool changes a session's
+state (on/off, Lectura/Edición, database grants): only the person does, in the Manager window and the Permisos panel.
+
+Read tools:
 
 | tool | arguments | add-in route |
 |---|---|---|
@@ -107,11 +110,34 @@ routes and output shapes are those of the Python server (`mcp/server.py`, `mcp/o
 | `element_tree` | `ref, depth=2, type, limit=500` | `GET /api/Element/Tree`, or a walk with Children |
 | `describe_element` | `ref` | Batch + AttributeList + Get |
 
-Resources: `nexus://sessions` (the list of `list_sessions`) and `nexus://guide/pml` (the PML cheat-sheet).
+Write tools: they act on the person's **live** session (the change appears in their E3D as it runs). MCP
+annotations `readOnlyHint: false, destructiveHint: true` (except `list_pml`, read-only).
 
-HTTP: one client per add-in URL, 5 s to connect, 60 s to answer, `X-Nexus-Token` when the add-in registered a
-token. A dropped connection is retried once (every route here only reads). The add-in's error text is returned
-to the model as is (`Nexus 400: Unknown element type 'FOO'`).
+| tool | arguments | add-in route |
+|---|---|---|
+| `run_pml` | `script, variables` | `POST /api/PML/Run` `{script, log: true, return?}` → `{Ok, Errors, Values, Log}` (+ `Warnings`, `Violations`) |
+| `pml_eval` | `expressions` (max 20, one line each, no `;`) | `PML/Run` with `!!mcpEval<tag>xN = <expr>`, then a second run that deletes them → `{values, ok}` (+ `errors`, `log`) |
+| `call_pml_function` | `name, args, returns=true` | `PML/Run` with `!!mcpCall<tag> = !!name(args)` (strings as `\|..\|`), then delete → `{ok, value, errors, log}` |
+| `save_work` | `db` | `POST /api/Work/Save` `{db}` |
+| `save_pml` | `kind, name, content` | `POST /api/Sandbox/Save` |
+| `delete_pml` | `kind, name` | `POST /api/Sandbox/Delete` |
+| `list_pml` | — | `GET /api/Sandbox/List` (allowed on a read-only session) |
+
+- A session that the Manager knows to be read-only (`writable: false`, Modo Lectura) is refused before any HTTP
+  call: "Session … is read-only. Ask the person to switch it to Edición in the Manager window (nexus ui); it cannot
+  be done from here." `list_pml` is the exception: it only reads.
+- The add-in's guard remains the real enforcement (read-only master switch, per-database grants, script scan,
+  violations); its refusals (`Nexus 403: …`, `Nexus 409: …`) reach the model unchanged.
+- A write request is sent once: a dropped connection or a timeout is reported ("may still have run; check the
+  state") and never repeated.
+
+Resources: `nexus://sessions` (the list of `list_sessions`), `nexus://guide/pml` (the PML cheat-sheet) and
+`nexus://guide/safety` (write rules: who grants what, saving, scans).
+
+HTTP: one client per add-in URL, 5 s to connect, 180 s to answer (`NexusClientOptions.Timeout`, and `PmlTimeout`
+for `/api/PML` routes; as the Python server, longer than the add-in's worst gate wait so its own 503 arrives first),
+`X-Nexus-Token` when the add-in registered a token. A dropped connection is retried once on read routes only. The
+add-in's error text is returned to the model as is (`Nexus 400: Unknown element type 'FOO'`).
 
 ## Config file
 
@@ -180,9 +206,10 @@ for an unknown session.
 ## What Claude can and cannot do
 
 - Claude (MCP) **can** list every E3D with Nexus loaded, see whether Nexus is on and whether it is read-only, and
-  read from the sessions that are on.
-- Claude **cannot** turn Nexus on or off, make a session writable, open the permissions panel or change
-  autoEnable: there is no MCP tool for it. Those are clicks of the person in the Manager window (or in the add-in's
+  read from the sessions that are on. In a session the person switched to Edición it **can** run PML and save,
+  live in that E3D, within the databases the person granted WRITE in the Permisos panel.
+- Claude **cannot** turn Nexus on or off, make a session writable, grant a database, open the permissions panel
+  or change autoEnable: there is no MCP tool for it. Those are clicks of the person in the Manager window (or in the add-in's
   own panel / PML macro, as before). When the session it needs is off, Claude asks the person to turn it on.
 - Per-database permissions are still decided by the add-in's guard; the Manager window only links to that panel.
 
@@ -191,9 +218,9 @@ for an unknown session.
 - `nexus ui` opens the browser with `UseShellExecute`; there is no native window or tray icon.
 - **Phase 2, launch and stop**: `start_e3d` / `stop_e3d` through the Manager (setting `NEXUS_LAUNCH_ID`),
   `e3d_projects`, login from the Credential Manager. Projects are only stored for now.
-- **Phase 3, permissions**: write tools (`run_pml`, `pml_eval`, `call_pml_function`, `save_pml`, `save_work`,
-  sandbox) and who may grant writes. Until then they stay in the Python server.
 - `resolve_names` on an add-in without `/api/Element/Resolve` fails with a hint instead of falling back to PML
   as the Python server does (that fallback needs a writable session).
-- The Python server's prompts and the `nexus://session`, `nexus://projects`, `nexus://attributes/{type}` and
-  `nexus://guide/safety` resources.
+- The write tools do not first check that the add-in has the write guard (the Python server's `GuardLocked`
+  check): every add-in that registers with the Manager is newer than the guard.
+- The Python server's prompts and the `nexus://session`, `nexus://projects` and `nexus://attributes/{type}`
+  resources.
