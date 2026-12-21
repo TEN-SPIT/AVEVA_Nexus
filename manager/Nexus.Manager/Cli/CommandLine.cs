@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Nexus.Manager.Config;
 using Nexus.Manager.Control;
 using Nexus.Manager.Mcp;
 using Nexus.Manager.Pipes;
@@ -15,8 +16,13 @@ public static class CommandLine
           mcp                         MCP server on stdio for Claude Code (also runs the session registry)
           serve                       session registry only, no MCP (to keep it running in the background)
           sessions                    list the E3D sessions registered with the running Manager
+          project list                list the configured projects
+          project add <name> [options]
+                                      add or replace a project: --project --mdb --module --module3d --user
+                                      --auth --product --init --mon
+          project remove <name>       remove a project
 
-        Environment: NEXUS_MANAGER_PIPE (pipe name, default nexus-manager),
+        Environment: NEXUS_MANAGER_PIPE (pipe name, default nexus-manager), NEXUS_CONFIG (config file),
         NEXUS_LOG_LEVEL (stderr log level, default Information).
         """;
 
@@ -32,6 +38,8 @@ public static class CommandLine
                 return await ServeAsync(names);
             case "sessions":
                 return await SessionsCommand.RunAsync(new ControlClient(names), Console.Out, Console.Error);
+            case "project":
+                return ProjectCommand.Run(args[1..], ConfigStore.FromEnvironment(), Console.Out, Console.Error);
             case null or "help" or "-h" or "--help":
                 Console.Out.WriteLine(Usage);
                 return args.Length == 0 ? 1 : 0;
