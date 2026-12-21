@@ -123,3 +123,31 @@ Answer, add-in to Manager: `{"type":"result","id":"<guid>","ok":true,"message":n
 `nexus ui` (starting `serve` in the background if no Manager is running) opens it in the default browser with a
 one-time nonce (60 s) traded for an HttpOnly, SameSite=Strict cookie, as the add-in panel does. Without the
 cookie every route answers 401. State-changing routes are POST and also require the header `X-Nexus-UI: 1`.
+
+### v2 clarifications (add-in implementation)
+
+Decisions the add-in took where the contract above leaves room (no change to the messages):
+
+- `sessionId` is now one GUID per add-in load (per E3D process), not per listener start: the same across reconnects,
+  listener stops and restarts. With presence, stopping the listener (`disable`, `HostConfig.Stop()`) sends `update`
+  with `enabled: false`, never `bye`; `bye` is sent when the add-in unloads.
+- Without presence (`NEXUS_AUTOSTART=0`), `HostConfig.Start()` from PML still registers (now with `enabled: true`) and
+  `HostConfig.Stop()` still sends `bye`, as in phase 1.
+- `RegisterMessage.Port` is `int?` (null while `enabled` is false); `token` is also null while Nexus is off.
+- Every `update` the add-in sends carries the whole current state: `module`, `mdb`, `writable` (always present),
+  `enabled`, and `port`/`baseUrl`/`token` (null when `enabled` is false). A null `module`/`mdb` means "not read".
+- Commands are run one at a time, in arrival order, on the pipe reader. The `result` always comes before the `update`
+  it causes: while a command runs the add-in sends no other `update`.
+- `enable` on a running listener and `disable` on a stopped one answer `ok: true` with no `update`. `enable` first
+  sets read-only, then starts; `enable` and `disable` are refused (`ok: false`) during a Nexus run, like
+  `HostConfig.Start/Stop` from a script.
+- `panelLink` while Nexus is off answers `ok: false`. The link uses the callable base URL (`+`/`*` become `localhost`).
+- `setWritable` without a boolean `writable`, an unknown `command`, an unreadable `command` line, or a handler that
+  throws: `ok: false` with the reason in `message`; the connection stays up.
+- Timeout (30 s): a command posted to the interface thread that has not started by then is dropped (it never runs
+  later); one that already started finishes there, and the next `update` reports its effect.
+- `graphical` in `register` is true when the add-in captured a UI context at load (or later in `HostConfig.Start`).
+- C# classes: `CommandMessage` (`Id`, `Command`, `Writable` as `bool?`), `ResultMessage` (`Id`, `Ok`, `Message`,
+  `Url`), `ManagerCommands` (`Enable`, `Disable`, `SetWritable`, `PanelLink`), `ManagerMessageTypes.Command` /
+  `Result`, `ManagerProtocol.CommandTimeoutSeconds`; `RegisterMessage.Enabled`; `UpdateMessage.Enabled` (`bool?`),
+  `Port` (`int?`), `BaseUrl`, `Token`.
