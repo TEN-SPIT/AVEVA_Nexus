@@ -58,6 +58,21 @@ public sealed class LaunchTools(ISessionSource sessions, PipeNames names, TimePr
         }
     }
 
+    [McpServerTool(Name = "stop_session", ReadOnly = false, Destructive = true, Idempotent = true, OpenWorld = false)]
+    [Description("""
+        Close a background E3D session that Nexus started (start_session or the Nexus program). Unsaved changes in it
+        are lost. A session with a window is the user's own E3D: it is refused, and only the user closes it.
+
+        - session: its id, a unique prefix of the id (see list_sessions).
+        """)]
+    public async Task<JsonObject> StopSession(string session, CancellationToken ct = default)
+    {
+        var target = SessionSelector.Find(await sessions.ListAsync(ct), session);
+        try { SessionStopper.Stop(target); }
+        catch (InvalidOperationException e) { throw new McpException(e.Message); }
+        return new JsonObject { ["stopped"] = target.SessionId, ["message"] = $"Closed {target.Label}, mdb {target.Mdb}. Nothing was saved." };
+    }
+
     private static string Runtime()
     {
         try { return RuntimeFolder.Require(ConfigStore.FromEnvironment()); }

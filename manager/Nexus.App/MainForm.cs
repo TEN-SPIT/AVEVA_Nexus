@@ -26,7 +26,8 @@ internal sealed class MainForm : Form
     private readonly Button readOnly = Action("Solo lectura");
     private readonly ComboBox projects = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300, FormattingEnabled = true };
     private readonly TextBox mdb = new() { Width = 200, PlaceholderText = "MDB (vacío: la del proyecto)" };
-    private readonly Button login = Action("Guardar contraseña…");
+    private readonly Button login = Action("Proyectos y contraseñas…");
+    private readonly Button close = Action("Cerrar sesión");
     private readonly Button launch = Action("Abrir sesión en segundo plano");
     private readonly Label status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted };
     private readonly System.Windows.Forms.Timer refresh = new() { Interval = 2000 };
@@ -69,7 +70,8 @@ internal sealed class MainForm : Form
             list.Columns.Add(title, width);
         list.SelectedIndexChanged += (_, _) => UpdateButtons();
 
-        var actions = Row(DockStyle.Top, 52, enable, disable, Spacer(), edit, readOnly);
+        var actions = Row(DockStyle.Top, 52, enable, disable, Spacer(), edit, readOnly, Spacer(), close);
+        close.Click += async (_, _) => await CloseAsync();
         enable.Click += async (_, _) => await ChangeAsync("enable");
         disable.Click += async (_, _) => await ChangeAsync("disable");
         edit.Click += async (_, _) =>
@@ -93,7 +95,7 @@ internal sealed class MainForm : Form
         var launchRow = Row(DockStyle.Fill, 40, new Label { Text = "Proyecto", AutoSize = true, Padding = new Padding(0, 8, 0, 0) },
             projects, mdb, login, launch);
         launchBox.Controls.Add(launchRow);
-        login.Click += (_, _) => SaveLogin();
+        login.Click += (_, _) => EditProjects();
         projects.Format += (_, e) =>
         {
             if (e.ListItem is RuntimeProject p)
@@ -154,7 +156,8 @@ internal sealed class MainForm : Form
         edit.Enabled = !busy && s is { Enabled: true, Writable: false };
         readOnly.Enabled = !busy && s is { Writable: true };
         launch.Enabled = !busy && projects.SelectedItem is not null;
-        login.Enabled = !busy && projects.SelectedItem is RuntimeProject { Auth: not "windows" };
+        login.Enabled = !busy;
+        close.Enabled = !busy && s is not null && SessionStopper.WhyNot(s) is null;
     }
 
     private async Task RefreshAsync()
@@ -305,25 +308,41 @@ internal sealed class MainForm : Form
         }
     }
 
-    private void SaveLogin()
+    private void EditProjects()
     {
-        if (projects.SelectedItem is not RuntimeProject { User: { } user } p)
-            return;
-        using var dialog = new LoginDialog(p.Project, user);
-        if (dialog.ShowDialog(this) != DialogResult.OK)
-            return;
-        try
+        var runtime = RuntimeFolder.Find(store);
+        if (runtime is null)
         {
-            CredentialStore.Write(p.Project, user, dialog.Password);
-            Status($"Contraseña de {p.Project}/{user} guardada en el Administrador de credenciales de Windows.", On);
-            var index = projects.SelectedIndex;
-            LoadProjects();
+            Status("Falta la carpeta del runtime de Nexus: `nexus runtime <carpeta>`.", Edit);
+            return;
+        }
+        var keep = (projects.SelectedItem as RuntimeProject)?.Name;
+        using var dialog = new ProjectsDialog(runtime);
+        dialog.ShowDialog(this);
+        if (!dialog.Changed)
+            return;
+        LoadProjects();
+        var index = projects.Items.Cast<RuntimeProject>().ToList().FindIndex(p => p.Name == keep);
+        if (index >= 0)
             projects.SelectedIndex = index;
-        }
-        catch (Exception e)
+    }
+
+    private async Task CloseAsync()
+    {
+        if (Selected() is not { } s || SessionStopper.WhyNot(s) is not null)
+            return;
+        var answer = MessageBox.Show(this,
+            $"Se cerrará el E3D en segundo plano {s.Project} {s.Mdb} ({s.Module}), PID {s.Pid}.\n\n" +
+            "No se guarda nada: lo que no se haya guardado con save_work se pierde.\n\n¿Cerrar la sesión?",
+            "Cerrar sesión", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        if (answer != DialogResult.Yes)
+            return;
+        await RunAsync("Cerrando la sesión…", () =>
         {
-            Status(e.Message, Edit);
-        }
+            SessionStopper.Stop(s);
+            Status($"Sesión {s.Project} {s.Mdb} cerrada.", On);
+            return Task.CompletedTask;
+        });
     }
 
     private async Task LaunchAsync()

@@ -21,8 +21,11 @@ public static class CommandLine
           edit [session]              let Claude change the model of that session (live); saving still asks save_work
           readonly [session]          Claude may only read that session (the default)
           projects                    the projects the runtime can start, and whether their login is stored
-          login <name>                store the E3D password of a project in the Windows Credential Manager
+          login [set|remove] <name> [--user U]
+                                      store (asked without echo) or remove a project's E3D password in the
+                                      Windows Credential Manager
           start <name> [--mdb NAME]   open a background E3D (read-only) and wait until it registers
+          stop <session>              close a background E3D that Nexus started (never one with a window)
           runtime [folder]            show or set the Nexus runtime folder (the one with Start-Nexus.ps1)
           project list                list the configured projects
           project add <name> [options]
@@ -55,6 +58,8 @@ public static class CommandLine
                 return LaunchCommand.Projects(ConfigStore.FromEnvironment(), Console.Out, Console.Error);
             case "login":
                 return LaunchCommand.Login(args[1..], ConfigStore.FromEnvironment(), Console.Out, Console.Error);
+            case "stop":
+                return await LaunchCommand.StopAsync(args[1..], names, Console.Out, Console.Error);
             case "start":
                 return await LaunchCommand.StartAsync(args[1..], ConfigStore.FromEnvironment(), names, Console.Out, Console.Error);
             case "project":

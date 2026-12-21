@@ -16,6 +16,7 @@ public static class SessionView
         ["nexus"] = s.Enabled ? "on" : "off",
         ["port"] = s.Enabled ? s.Port : null,
         ["graphical"] = s.Graphical,
+        ["kind"] = s.Graphical ? "window: the user's own E3D" : s.LaunchId is null ? "background" : "background, started by Nexus (stop_session closes it)",
         ["writable"] = s.Writable,
         ["age"] = Age(now - s.RegisteredAt),
         ["active"] = s.SessionId == activeId,

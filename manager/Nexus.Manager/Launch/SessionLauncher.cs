@@ -78,6 +78,11 @@ public sealed partial class SessionLauncher(string runtime, PipeNames names)
             start.Environment["NEXUS_E3D_PASSWORD"] = password;
         }
 
+        // E3D cannot start twice at the same moment (both write the same init log and the second one quits), so
+        // launches from every Nexus process on this PC go one after the other: the lock is held until this E3D
+        // registers, fails or times out.
+        progress?.Invoke(0);
+        using var turn = await LaunchLock.AcquireAsync(runtime, timeout, ct);
         var launchedAt = DateTime.UtcNow;
         using (var process = Process.Start(start) ?? throw new InvalidOperationException("powershell.exe did not start."))
         {
@@ -88,7 +93,7 @@ public sealed partial class SessionLauncher(string runtime, PipeNames names)
                 throw new InvalidOperationException($"Start-Nexus.ps1 failed: {Tail(await error + "\n" + await output)}");
         }
 
-        var log = Path.Combine(runtime, "run", project.Name, "stdout.log");
+        var log = Path.Combine(runtime, "run", project.Name, launchId, "stdout.log");
         var clock = Stopwatch.StartNew();
         var nextProgress = 5;
         while (clock.Elapsed < timeout)

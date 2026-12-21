@@ -53,8 +53,12 @@ public sealed class SessionSelector(ISessionSource source)
         "No E3D session is registered with the Nexus Manager. Start E3D and Nexus (the add-in registers by itself), " +
         "then call list_sessions.";
 
-    /// <summary>Matches a session id, a unique prefix of one, or "PROJECT/MODULE" (case-insensitive).</summary>
-    internal static Session Find(IReadOnlyList<Session> live, string key)
+    /// <summary>
+    /// Matches a session id, a unique prefix of one, "PROJECT/MODULE", "PROJECT/MDB" or the MDB alone (case-insensitive,
+    /// with or without the MDB's leading '/'). When a name fits several sessions and only one of them has Nexus on,
+    /// that one is chosen.
+    /// </summary>
+    public static Session Find(IReadOnlyList<Session> live, string key)
     {
         if (live.Count == 0)
             throw new McpException(NoSessions);
@@ -64,12 +68,28 @@ public sealed class SessionSelector(ISessionSource source)
         var matches = live.Where(s => s.SessionId.StartsWith(key, StringComparison.OrdinalIgnoreCase)).ToList();
         if (matches.Count == 0)
             matches = live.Where(s => s.Label.Equals(key, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 0)
+            matches = live.Where(s => MdbMatches(s, key)).ToList();
+        if (matches.Count > 1 && matches.Count(s => s.Enabled) == 1)
+            return matches.Single(s => s.Enabled);
         return matches.Count switch
         {
             1 => matches[0],
             0 => throw new McpException($"No session matches '{key}'.\n" + Describe(live)),
             _ => throw new McpException($"'{key}' matches several sessions; use more of the id.\n" + Describe(matches)),
         };
+    }
+
+    private static bool MdbMatches(Session s, string key)
+    {
+        static string Bare(string? mdb) => (mdb ?? "").TrimStart('/');
+        if (s.Mdb is null)
+            return false;
+        var slash = key.IndexOf('/', 1);
+        return slash > 0
+            ? key[..slash].Equals(s.Project, StringComparison.OrdinalIgnoreCase)
+              && Bare(key[(slash + 1)..]).Equals(Bare(s.Mdb), StringComparison.OrdinalIgnoreCase)
+            : Bare(key).Equals(Bare(s.Mdb), StringComparison.OrdinalIgnoreCase);
     }
 
     private static string Describe(IEnumerable<Session> sessions) =>

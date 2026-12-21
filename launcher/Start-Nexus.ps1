@@ -34,6 +34,9 @@ if ($Mdb) {
 $token = ''
 
 $runDir = Join-Path $root "run\$Project"
+# Started by the Nexus Manager: a folder of its own per launch, so several sessions of one project can run at once.
+$launchId = [Environment]::GetEnvironmentVariable('NEXUS_LAUNCH_ID')
+if ($launchId -and $launchId -match '^[A-Za-z0-9_\-]+$') { $runDir = Join-Path $runDir $launchId }
 New-Item -ItemType Directory -Force $runDir | Out-Null
 $pidFile = Join-Path $runDir 'e3d.pid'
 

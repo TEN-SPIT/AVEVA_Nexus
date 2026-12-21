@@ -42,15 +42,28 @@ public static class LaunchCommand
         }
     }
 
-    /// <summary>Asks for the password without echo and stores it in the Windows Credential Manager.</summary>
+    /// <summary>
+    /// <c>nexus login [set|remove] &lt;project&gt; [--user U]</c>: stores (asked without echo) or removes the E3D password
+    /// in the Windows Credential Manager. The project is a name from <c>nexus projects</c>.
+    /// </summary>
     public static int Login(string[] args, ConfigStore store, TextWriter output, TextWriter error)
     {
         try
         {
-            if (args.Length == 0)
-                throw new InvalidOperationException("Usage: nexus login <project name>");
-            var project = RuntimeFolder.Project(RuntimeFolder.Require(store), args[0]);
-            var user = project.User ?? throw new InvalidOperationException($"Project '{project.Name}' has no user in projects.json.");
+            var verb = args.FirstOrDefault() is "set" or "remove" ? args[0] : "set";
+            var rest = args.FirstOrDefault() is "set" or "remove" ? args[1..] : args;
+            if (rest.Length == 0 || rest[0].StartsWith("--"))
+                throw new InvalidOperationException("Usage: nexus login [set|remove] <project name> [--user USER]");
+            var project = RuntimeFolder.Project(RuntimeFolder.Require(store), rest[0]);
+            var user = rest.SkipWhile(a => a != "--user").Skip(1).FirstOrDefault() ?? project.User
+                       ?? throw new InvalidOperationException($"Project '{project.Name}' has no user in projects.json: pass --user.");
+            if (verb == "remove")
+            {
+                output.WriteLine(CredentialStore.Delete(project.Project, user)
+                    ? $"Removed the stored E3D password of {project.Project}/{user}."
+                    : $"No E3D password was stored for {project.Project}/{user}.");
+                return 0;
+            }
             output.Write($"E3D password for {project.Project}/{user}: ");
             var password = ReadSecret();
             output.WriteLine();
@@ -87,6 +100,27 @@ public static class LaunchCommand
             return result.Status == "started" ? 0 : 2;
         }
         catch (InvalidOperationException e)
+        {
+            error.WriteLine(e.Message);
+            return 1;
+        }
+    }
+
+    /// <summary><c>nexus stop &lt;session&gt;</c>: closes a background E3D that Nexus started (never one with a window).</summary>
+    public static async Task<int> StopAsync(string[] args, PipeNames names, TextWriter output, TextWriter error)
+    {
+        try
+        {
+            var sessions = await new ControlClient(names).ListAsync()
+                ?? throw new InvalidOperationException("No Nexus Manager is running.");
+            if (args.Length == 0)
+                throw new InvalidOperationException("Usage: nexus stop <session>  (see nexus sessions)");
+            var session = Sessions.SessionSelector.Find(sessions, args[0]);
+            SessionStopper.Stop(session);
+            output.WriteLine($"Closed the background E3D {session.Label}, mdb {session.Mdb ?? "?"} (PID {session.Pid}). Nothing was saved.");
+            return 0;
+        }
+        catch (Exception e) when (e is InvalidOperationException or ModelContextProtocol.McpException)
         {
             error.WriteLine(e.Message);
             return 1;

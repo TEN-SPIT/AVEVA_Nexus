@@ -37,9 +37,15 @@ none; `-Unregister` removes them. Run it again after each deploy.
    session through `nexus mcp`. In a graphical E3D every call runs on E3D's own interface thread, so what Claude
    creates appears in your session as it happens.
 2. **Background session.** Pick a project of the runtime, optionally another MDB, and press *Abrir sesión en segundo
-   plano*. The E3D password is saved once with *Guardar contraseña…* into the Windows Credential Manager
-   (`NexusMCP/<PROJECT>/<USER>`), never in a file.
-3. **From Claude.** `list_projects` and `start_session` do the same as 2, with the stored password.
+   plano*. Projects are added, changed and removed in *Proyectos y contraseñas…* (they live in the runtime's
+   `config\projects.json`, a copy of the previous file is kept as `projects.json.bak`). There the E3D password is
+   saved, replaced or removed in the Windows Credential Manager (`NexusMCP/<PROJECT>/<USER>`), never in a file;
+   the dialog only shows whether one is stored. Several background sessions of one project can run at once; they
+   start one after the other, because two E3D starting at the same moment collide on E3D's own init log.
+   *Cerrar sesión* closes a background session Nexus started, without saving. It is never offered for an E3D
+   with a window: that is your own session.
+3. **From Claude.** `list_projects`, `start_session` and `stop_session` do the same as 2, with the stored
+   password.
 
 Every session starts **read-only**. *Permitir edición* (or `nexus edit`) allows PML runs and opens every database
 of the MDB that E3D does not hold read-only (catalogues stay value-only); *Solo lectura* closes them again.
@@ -70,8 +76,9 @@ Remove the old Python `nexus` server first (or give one of the two another name)
 | `nexus edit [session]` / `nexus readonly [session]` | let Claude change that session's model, or only read it. |
 | `nexus runtime [folder]` | show or set the Nexus runtime folder (the one with `Start-Nexus.ps1`). |
 | `nexus projects` | projects the runtime can start, and whether their login is stored. |
-| `nexus login <name>` | store a project's E3D password in the Windows Credential Manager (asked without echo). |
+| `nexus login [set\|remove] <name> [--user U]` | store (asked without echo) or remove a project's E3D password in the Windows Credential Manager. |
 | `nexus start <name> [--mdb NAME]` | open a background E3D, read-only, and wait until it registers. |
+| `nexus stop <session>` | close a background E3D that Nexus started, without saving (never one with a window). |
 | `nexus project list` | projects in the config file. |
 | `nexus project add <name> [--project P] [--mdb /M] [--module M] [--module3d M] [--user U] [--auth A] [--product P] [--init path] [--mon path]` | add or replace a project. |
 | `nexus project remove <name>` | remove a project. |
@@ -101,12 +108,17 @@ different sessions.
 
 A tool call goes to:
 
-1. the session named in its `session` argument: a session id, a unique prefix of one, or `PROJECT/MODULE`;
+1. the session named in its `session` argument: a session id, a unique prefix of one, `PROJECT/MODULE`,
+   `PROJECT/MDB` or the MDB name. When a name fits several sessions and only one has Nexus on, that one is used;
 2. else the session chosen with `use_session`, while it is alive;
 3. else the only live session.
 
 Sessions with Nexus off are never chosen, and naming one fails: only the user switches Nexus on (there is no MCP
 tool for it). Otherwise the call fails with a list of the sessions.
+
+To work with two sessions at once, pass `session` on every call. Calls to different sessions do not wait for each
+other (checked live: reads in two background sessions answered in 0.1-0.3 s while a 500-row query ran in a
+graphical one). Calls to one graphical session queue on its interface thread.
 
 A session disappears when its pipe closes, on `bye`, or when its process no longer exists. One that sent nothing
 for 15 s is left out of the list until its next heartbeat (a busy E3D comes back by itself).
