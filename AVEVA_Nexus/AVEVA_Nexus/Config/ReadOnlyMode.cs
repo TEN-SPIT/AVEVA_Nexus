@@ -8,7 +8,7 @@ namespace AVEVA_Nexus.Config
     public static class ReadOnlyMode
     {
         public const string VariableName = "NEXUS_READONLY";
-        public const string BlockedMessage = "Nexus is in read-only mode (set NEXUS_READONLY=0 to allow PML execution)";
+        public const string BlockedMessage = "Nexus is in read-only mode in this session: only the user can allow editing, in the Nexus program (Permitir edición) or with `nexus edit`";
 
         public static bool IsOn
         {

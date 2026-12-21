@@ -23,7 +23,7 @@ internal sealed class MainForm : Form
     private readonly Button disable = Action("Desactivar");
     private readonly Button edit = Action("Permitir edición");
     private readonly Button readOnly = Action("Solo lectura");
-    private readonly ComboBox projects = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
+    private readonly ComboBox projects = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300, FormattingEnabled = true };
     private readonly TextBox mdb = new() { Width = 200, PlaceholderText = "MDB (vacío: la del proyecto)" };
     private readonly Button login = Action("Guardar contraseña…");
     private readonly Button launch = Action("Abrir sesión en segundo plano");
@@ -92,6 +92,12 @@ internal sealed class MainForm : Form
             projects, mdb, login, launch);
         launchBox.Controls.Add(launchRow);
         login.Click += (_, _) => SaveLogin();
+        projects.Format += (_, e) =>
+        {
+            if (e.ListItem is RuntimeProject p)
+                e.Value = $"{p.Name}  ({p.Project} {p.Mdb}){(p.Login == "missing" ? "  · sin contraseña" : "")}";
+        };
+        projects.SelectedIndexChanged += (_, _) => UpdateButtons();
         launch.Click += async (_, _) => await LaunchAsync();
 
         var footer = new Panel { Dock = DockStyle.Bottom, Height = 28, Padding = new Padding(12, 0, 12, 0) };
@@ -196,6 +202,8 @@ internal sealed class MainForm : Form
             { ForeColor = Muted, ToolTipText = "Este E3D no tiene el add-in de Nexus cargado." };
             list.Items.Add(item);
         }
+        if (list.SelectedItems.Count == 0 && list.Items.Count > 0 && list.Items[0].Tag is Session)
+            list.Items[0].Selected = true; // nothing chosen yet: the first session, so the buttons are ready
         list.EndUpdate();
         if (list.Items.Count == 0)
             Status("No hay ningún E3D abierto con Nexus. Abre E3D como siempre: aparecerá aquí cuando acabe de cargar.", Muted);
@@ -268,14 +276,8 @@ internal sealed class MainForm : Form
             }
             foreach (var p in RuntimeFolder.Projects(runtime))
                 projects.Items.Add(p);
-            projects.Format += (_, e) =>
-            {
-                if (e.ListItem is RuntimeProject p)
-                    e.Value = $"{p.Name}  ({p.Project} {p.Mdb}){(p.Login == "missing" ? "  · sin contraseña" : "")}";
-            };
             if (projects.Items.Count > 0)
                 projects.SelectedIndex = 0;
-            projects.SelectedIndexChanged += (_, _) => UpdateButtons();
         }
         catch (Exception e)
         {

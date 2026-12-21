@@ -28,6 +28,27 @@ The result is `manager/Nexus.Manager/bin/Release/net10.0/win-x64/publish/nexus.e
 load Nexus when they start, from any icon that uses that `CAF_ADDINS_PATH`. It adds two files of its own and changes
 none; `-Unregister` removes them. Run it again after each deploy.
 
+## The Nexus program (window)
+
+`NexusApp.exe` (`manager/Nexus.App`, WinForms, .NET 10 desktop runtime) is what a person uses:
+
+1. **Work in your own E3D.** Open E3D as always. Once its main window is up, the session appears in the list
+   with Nexus off. Select it and press *Activar Nexus aquí*: Nexus listens on a free port and Claude can reach that
+   session through `nexus mcp`. In a graphical E3D every call runs on E3D's own interface thread, so what Claude
+   creates appears in your session as it happens.
+2. **Background session.** Pick a project of the runtime, optionally another MDB, and press *Abrir sesión en segundo
+   plano*. The E3D password is saved once with *Guardar contraseña…* into the Windows Credential Manager
+   (`NexusMCP/<PROJECT>/<USER>`), never in a file.
+3. **From Claude.** `list_projects` and `start_session` do the same as 2, with the stored password.
+
+Every session starts **read-only**. *Permitir edición* (or `nexus edit`) allows PML runs and opens every database
+of the MDB that E3D does not hold read-only (catalogues stay value-only); *Solo lectura* closes them again.
+Switching Nexus off also returns the session to read-only. No MCP tool can change the permission. Saving is
+separate: only `save_work`, one database at a time.
+
+The program runs the session registry itself when no other Manager does. If an older `nexus serve` owns the pipe,
+close it first: an old Manager does not know the edit and read-only requests.
+
 ## Register in Claude Code
 
 ```
@@ -46,6 +67,11 @@ Remove the old Python `nexus` server first (or give one of the two another name)
 | `nexus sessions` | table of the open E3D sessions and whether Nexus is on in each, asked to the running Manager over the control pipe. Also names the E3D processes open without the add-in. |
 | `nexus enable [session]` | switch Nexus on in an open E3D, without restarting it. The session is an id, the start of one, or `PROJECT/MODULE`; it can be left out when only one is open. |
 | `nexus disable [session]` | switch Nexus off in it. E3D stays open and the session stays in the list. |
+| `nexus edit [session]` / `nexus readonly [session]` | let Claude change that session's model, or only read it. |
+| `nexus runtime [folder]` | show or set the Nexus runtime folder (the one with `Start-Nexus.ps1`). |
+| `nexus projects` | projects the runtime can start, and whether their login is stored. |
+| `nexus login <name>` | store a project's E3D password in the Windows Credential Manager (asked without echo). |
+| `nexus start <name> [--mdb NAME]` | open a background E3D, read-only, and wait until it registers. |
 | `nexus project list` | projects in the config file. |
 | `nexus project add <name> [--project P] [--mdb /M] [--module M] [--module3d M] [--user U] [--auth A] [--product P] [--init path] [--mon path]` | add or replace a project. |
 | `nexus project remove <name>` | remove a project. |
