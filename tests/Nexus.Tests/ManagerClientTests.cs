@@ -286,6 +286,28 @@ namespace Nexus.Tests
                 }
             });
 
+            Program.Run("ManagerClient_Stop_and_IsRegistered_do_not_wait_for_a_Manager_that_stopped_reading", () =>
+            {
+                // A pipe write blocks until the other end reads it. Stop and IsRegistered used to take the write lock,
+                // so with a heartbeat stuck in the pipe they waited for ever (a CI run hung 12 min in the test below).
+                string name = NewPipeName();
+                var session = new Session();
+                using (var manager = new FakeManager(name))
+                {
+                    ManagerClient client = NewClient(name, session);
+                    client.Start();
+                    Check.True(manager.WaitForClient(), "connected");
+                    Check.True(manager.NextOf("register") != null, "register");
+                    Thread.Sleep(400);   // heartbeats every 100 ms and nobody reads them now: one is stuck in the pipe
+                    bool registered = false;
+                    Check.True(Task.Run(() => registered = client.IsRegistered).Wait(2000), "IsRegistered answers");
+                    Check.True(registered, "still registered");
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    Check.True(Task.Run(() => client.Stop(200)).Wait(3000), "Stop returns");
+                    Check.True(watch.ElapsedMilliseconds < 3000, "Stop took " + watch.ElapsedMilliseconds + " ms");
+                }
+            });
+
             Program.Run("ManagerClient_switches_the_listener_when_the_manager_asks_and_reports_it", () =>
             {
                 string name = NewPipeName();

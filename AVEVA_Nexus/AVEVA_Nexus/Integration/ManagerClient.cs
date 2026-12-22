@@ -81,10 +81,14 @@ namespace AVEVA_Nexus.Integration
         readonly ManualResetEvent _stopEvent = new ManualResetEvent(false);
         readonly AutoResetEvent _refreshNow = new AutoResetEvent(false);
         readonly object _enabling = new object();
-        readonly object _write = new object();   // guards _stream, _registered, _stopped, _last, _thread
-        Stream _stream;
-        bool _registered;
-        bool _stopped;
+        // Guards _stream, _registered, _last and _thread, and every write. A write to the pipe blocks until the Manager
+        // reads it, so _write can be held for as long as the Manager does not read: what must never wait for a stuck
+        // pipe (Stop, IsRegistered) reads the volatile fields without taking it.
+        readonly object _write = new object();
+        volatile Stream _stream;
+        volatile bool _registered;
+        int _stopped;   // 1 once Stop was called; read with Volatile, set once with Interlocked
+        bool Stopped { get { return Volatile.Read(ref _stopped) != 0; } }
         SessionState _last;
         Thread _thread;
         int _refreshing;
@@ -100,7 +104,7 @@ namespace AVEVA_Nexus.Integration
         }
 
         public string SessionId { get { return _sessionId; } }
-        public bool IsRegistered { get { lock (_write) return _stream != null && _registered; } }
+        public bool IsRegistered { get { return _stream != null && _registered; } }
         public int ConnectAttempts { get { return Volatile.Read(ref _connectAttempts); } }
         public int Registrations { get { return Volatile.Read(ref _registrations); } }
         // Text of the last `error` the Manager sent, for diagnostics.
@@ -112,7 +116,7 @@ namespace AVEVA_Nexus.Integration
             {
                 lock (_write)
                 {
-                    if (_thread != null || _stopped) return;
+                    if (_thread != null || Stopped) return;
                     _thread = new Thread(Loop) { IsBackground = true, Name = "Nexus Manager client" };
                     _thread.Start();
                 }
@@ -127,11 +131,9 @@ namespace AVEVA_Nexus.Integration
         {
             try
             {
-                lock (_write)
-                {
-                    if (_stopped) return;
-                    _stopped = true;   // from here no register, heartbeat or update is written
-                }
+                // Not under _write: a write stuck on a Manager that stopped reading would hold the caller (seen as a
+                // hang in the tests). From here no register, heartbeat or update is written (Send checks it).
+                if (Interlocked.Exchange(ref _stopped, 1) != 0) return;
                 ReadOnlyMode.Changed -= OnReadOnlyModeChanged;
                 Task bye = Task.Run(() => SendBye());
                 try { bye.Wait(waitMs); } catch (Exception ex) { Log(ex); }
@@ -186,7 +188,7 @@ namespace AVEVA_Nexus.Integration
         {
             lock (_write)
             {
-                if (_stopped) { Dispose(stream); return; }
+                if (Stopped) { Dispose(stream); return; }
                 _stream = stream;
                 _registered = false;
             }
@@ -228,7 +230,7 @@ namespace AVEVA_Nexus.Integration
                 lock (_write)
                 {
                     if (ReferenceEquals(_stream, stream)) { _stream = null; _registered = false; }
-                    stopped = _stopped;
+                    stopped = Stopped;
                 }
                 Dispose(stream);
                 if (!stopped) Note("Disconnected from the Nexus Manager; retrying every " + _options.ReconnectMs / 1000.0 + " s");
@@ -370,7 +372,7 @@ namespace AVEVA_Nexus.Integration
         {
             lock (_write)
             {
-                if (_stopped || _stream == null) return false;
+                if (Stopped || _stream == null) return false;
                 if (!register && !_registered) return false;
                 if (!WriteLine(message)) return false;
                 if (register) _registered = true;
