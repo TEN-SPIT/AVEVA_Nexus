@@ -25,6 +25,13 @@ param(
     [switch]$NoShortcut
 )
 $ErrorActionPreference = 'Stop'
+# Runs claude.exe; its messages on stderr are text, not errors (Windows PowerShell 5.1 would stop on them).
+function Invoke-Claude {
+    $ErrorActionPreference = 'Continue'
+    $out = & claude @args 2>&1 | ForEach-Object { "$_" }
+    $global:ClaudeExit = $LASTEXITCODE
+    $out
+}
 $package = $PSScriptRoot
 $version = (Get-Content (Join-Path $package 'VERSION.txt') -TotalCount 1).Trim()
 foreach ($part in 'app\NexusApp.exe', 'manager\nexus.exe', 'claude-plugin\.claude-plugin\marketplace.json') {
@@ -43,10 +50,17 @@ if ($busy) {
 $record = [ordered]@{ version = $version; destination = $Destination; installedAt = (Get-Date).ToString('s');
                       pathAdded = $false; plugin = $false; marketplaceAdded = $false; shortcut = $null;
                       runtime = $null; runtimeCreated = $false; runtimeSet = $false }
-$old = Join-Path $Destination 'install.json'
-if (Test-Path $old) {   # an update keeps what the first install did, so uninstall still reverses it
-    $prev = Get-Content $old -Raw | ConvertFrom-Json
+if (Test-Path (Join-Path $Destination 'install.json')) {   # an update keeps what the first install did, so uninstall still reverses it
+    $prev = Get-Content (Join-Path $Destination 'install.json') -Raw | ConvertFrom-Json
     foreach ($k in 'pathAdded', 'marketplaceAdded', 'runtimeCreated', 'runtimeSet') { if ($prev.$k) { $record[$k] = $true } }
+}
+
+$old = Join-Path $Destination 'install.json'
+# Saved after every step, so uninstall.ps1 can undo a run that stopped half way.
+function Save-Record {
+    if ($WhatIfPreference) { return }
+    New-Item -ItemType Directory -Force $Destination | Out-Null
+    $record | ConvertTo-Json | Set-Content -Path $old -Encoding utf8
 }
 
 # 1. Files
@@ -68,10 +82,12 @@ $configured = (& $nexus runtime 2>$null | Select-Object -First 1)
 if ($configured -notmatch '^[A-Za-z]:\\|^\\\\') { $configured = $null }   # "(not set)"
 if (-not $Runtime) { $Runtime = if ($configured) { $configured.Trim() } else { Join-Path $Destination 'runtime' } }
 $record.runtime = $Runtime
+Save-Record
 if (-not (Test-Path (Join-Path $Runtime 'Start-Nexus.ps1'))) {
     if ($PSCmdlet.ShouldProcess($Runtime, 'crear la carpeta de ejecución')) {
         New-Item -ItemType Directory -Force (Join-Path $Runtime 'config'), (Join-Path $Runtime 'versions'), (Join-Path $Runtime 'run') | Out-Null
         $record.runtimeCreated = $true
+        Save-Record
     }
 }
 if ($PSCmdlet.ShouldProcess($Runtime, 'poner los scripts de arranque y los ejemplos')) {
@@ -85,6 +101,9 @@ if ($PSCmdlet.ShouldProcess($Runtime, 'poner los scripts de arranque y los ejemp
         # projects.json is the person's own list: only written when there is none yet.
         if ($_.Name -like '*.example.json' -or -not (Test-Path $to)) { Copy-Item $_.FullName $to -Force }
     }
+    # An empty list, so the window and Claude start without an error; projects are added from the window.
+    $projects = Join-Path $Runtime 'config\projects.json'
+    if (-not (Test-Path $projects)) { Set-Content -Path $projects -Value '{}' -Encoding ascii }
 }
 $addinVersion = (Get-ChildItem (Join-Path $package 'addin') -Directory | Select-Object -First 1).Name
 $versionDir = Join-Path $Runtime "versions\$addinVersion"
@@ -96,7 +115,7 @@ if ($PSCmdlet.ShouldProcess($versionDir, 'add-in para las sesiones en segundo pl
     Set-Content -Path $current -Value $addinVersion -Encoding ascii
 }
 if (-not $configured -or $configured.Trim() -ne $Runtime) {
-    if ($PSCmdlet.ShouldProcess($Runtime, 'nexus runtime')) { & $nexus runtime $Runtime | Out-Null; $record.runtimeSet = $true }
+    if ($PSCmdlet.ShouldProcess($Runtime, 'nexus runtime')) { & $nexus runtime $Runtime | Out-Null; $record.runtimeSet = $true; Save-Record }
 }
 
 # 3. User PATH
@@ -107,6 +126,7 @@ if (-not $NoPath) {
         if ($PSCmdlet.ShouldProcess('PATH de usuario', "añadir $bin")) {
             [Environment]::SetEnvironmentVariable('Path', (($userPath.TrimEnd(';'), $bin) -join ';').TrimStart(';'), 'User')
             $record.pathAdded = $true
+            Save-Record
         }
     }
 }
@@ -121,14 +141,16 @@ elseif (-not $claude) {
     Write-Host "  claude plugin install nexus@aveva-nexus"
 }
 elseif ($PSCmdlet.ShouldProcess('Claude Code', 'instalar el plugin nexus')) {
-    $list = (& claude plugin marketplace list 2>&1) -join "`n"
-    if ($list -match 'aveva-nexus') { & claude plugin marketplace remove aveva-nexus 2>&1 | Out-Null }
-    & claude plugin marketplace add $market 2>&1 | Out-Host
-    if ($LASTEXITCODE -eq 0) { $record.marketplaceAdded = $true }
-    & claude plugin install nexus@aveva-nexus 2>&1 | Out-Host
-    if ($LASTEXITCODE -eq 0) { $record.plugin = $true }
+    $list = (Invoke-Claude plugin marketplace list) -join "`n"
+    if ($list -match 'aveva-nexus') { Invoke-Claude plugin marketplace remove aveva-nexus | Out-Null }
+    Invoke-Claude plugin marketplace add $market | Out-Host
+    if ($ClaudeExit -eq 0) { $record.marketplaceAdded = $true }
+    Save-Record
+    Invoke-Claude plugin install nexus@aveva-nexus | Out-Host
+    if ($ClaudeExit -eq 0) { $record.plugin = $true }
+    Save-Record
     # An MCP server called "nexus" added by hand before the plugin would run a second Manager.
-    $mcp = (& claude mcp get nexus 2>&1) -join "`n"
+    $mcp = (Invoke-Claude mcp get nexus) -join "`n"
     if ($mcp -match 'Command:') {
         Write-Warning "Tienes además un MCP 'nexus' añadido a mano. Quítalo para no tener dos: claude mcp remove nexus -s user"
     }
@@ -145,11 +167,10 @@ if (-not $NoShortcut -and $PSCmdlet.ShouldProcess($StartMenu, 'acceso directo Ne
     $s.Description = 'Nexus: sesiones de E3D para Claude'
     $s.Save()
     $record.shortcut = $lnk
+    Save-Record
 }
 
-if ($PSCmdlet.ShouldProcess($old, 'guardar el registro de la instalación')) {
-    $record | ConvertTo-Json | Set-Content -Path $old -Encoding utf8
-}
+Save-Record
 Write-Host ""
 Write-Host "Nexus $version instalado en $Destination"
 Write-Host "Carpeta de ejecución (proyectos): $Runtime"
