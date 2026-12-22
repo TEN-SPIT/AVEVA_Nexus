@@ -86,7 +86,7 @@ namespace Nexus.Tests
                 Check.Equal(3, dbs.Count, "3 dbs");
                 Check.Equal("write", (string)dbs[0]["state"], "write state");
                 Check.Equal("valueonly", (string)dbs[1]["state"], "cata valueonly");
-                Check.Equal("blocked", (string)dbs[2]["state"], "ro blocked");
+                Check.Equal("valueonly", (string)dbs[2]["state"], "ro value-only");
                 Check.Equal(true, (bool)dbs[2]["isReadOnly"], "isReadOnly");
                 Check.Equal("=1/2", (string)dbs[0]["changed"][0], "changed list");
                 Check.True(dbs[1]["changed"].Type == JTokenType.Null, "changed null when provider cannot say");

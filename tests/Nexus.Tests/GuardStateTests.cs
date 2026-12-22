@@ -28,6 +28,31 @@ namespace Nexus.Tests
                 Check.Equal(DbState.Blocked, s.Get("UNKNOWN"), "unknown");
                 Check.True(s.Has("PI/DESI/X") && !s.Has("UNKNOWN"), "has");
             });
+            Program.Run("Guard_catalogue_types_as_E3D_names_them_start_value_only", () =>
+            {
+                foreach (var type in new[] { "Catalogue", "Catalog", "CATA" })
+                {
+                    var s = new GuardState();
+                    s.Reset(new List<DbInfo> { new DbInfo { Name = "CATADMIN/SPEC", Type = type } });
+                    Check.Equal(DbState.ValueOnly, s.Get("CATADMIN/SPEC"), type);
+                }
+            });
+            Program.Run("Guard_readonly_db_starts_value_only_and_edit_leaves_it_so", () =>
+            {
+                var s = new GuardState();
+                s.Reset(new List<DbInfo>
+                {
+                    new DbInfo { Name = "RO/DESI", Type = "Design", IsReadOnly = true },
+                    new DbInfo { Name = "RO/SPEC", Type = "Catalogue", IsReadOnly = true },
+                    new DbInfo { Name = "RW/DESI", Type = "Design" },
+                });
+                Check.Equal(DbState.ValueOnly, s.Get("RO/DESI"), "read-only design db");
+                Check.Equal(DbState.Blocked, s.Get("RW/DESI"), "writable design db");
+                Check.Equal(1, s.GrantWriteToAll(), "only the writable one is opened");
+                Check.Equal(DbState.ValueOnly, s.Get("RO/DESI"), "design still value-only");
+                Check.Equal(DbState.ValueOnly, s.Get("RO/SPEC"), "spec still value-only");
+                Check.Throws<NexusException>(() => s.Set("RO/SPEC", DbState.Write), "spec cannot be opened");
+            });
             Program.Run("Guard_set_write", () =>
             {
                 var s = Sample();
