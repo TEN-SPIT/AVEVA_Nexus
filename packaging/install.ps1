@@ -1,4 +1,4 @@
-<#
+﻿<#
   install.ps1 - installs Nexus for this Windows user, from the unzipped package. No administrator rights needed.
 
     .\install.ps1                      install (or update) into %LOCALAPPDATA%\Programs\Nexus

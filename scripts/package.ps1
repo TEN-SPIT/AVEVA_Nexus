@@ -1,4 +1,4 @@
-<#
+﻿<#
   package.ps1 - builds the installation package Nexus-<version>-win-x64.zip:
 
     app\            the Nexus window (NexusApp.exe, self-contained .NET), with the add-in inside it

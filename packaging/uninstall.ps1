@@ -1,4 +1,4 @@
-<#
+﻿<#
   uninstall.ps1 - removes what install.ps1 did, using <install folder>\install.json.
 
     & "$env:LOCALAPPDATA\Programs\Nexus\uninstall.ps1"            keep the runtime folder (your projects list)
