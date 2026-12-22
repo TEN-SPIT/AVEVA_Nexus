@@ -13,7 +13,7 @@ Tools: `list_sessions`, `use_session(session)`, `session_info(session?)`, `list_
 `start_session(project, mdb?)`, `stop_session(session)`.
 
 A `session` argument is a `sessionId`, a unique prefix of it, `PROJECT/MDB`, the MDB name, or
-`PROJECT/MODULE` (e.g. `"CAR/000-MCP"`, `"DEMO/Design"`). A name that matches several sessions is refused with
+`PROJECT/MODULE` (e.g. `"DEMO/MAIN-MDB"`, `"DEMO/Design"`). A name that matches several sessions is refused with
 the list of matches: then pass the id.
 
 Kinds of session (`list_sessions` says which):
