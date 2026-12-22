@@ -17,9 +17,15 @@ internal sealed class ProjectsDialog : Form
     private readonly TextBox user = Field();
     private readonly ComboBox auth = new() { Width = 220, DropDownStyle = ComboBoxStyle.DropDownList };
     private readonly Label login = new() { AutoSize = true, Padding = new Padding(0, 6, 0, 0) };
-    private readonly Label message = new() { Dock = DockStyle.Bottom, Height = 34, ForeColor = Color.FromArgb(120, 124, 130) };
+    private readonly Label message = new() { Dock = DockStyle.Bottom, Height = 52, ForeColor = Color.FromArgb(120, 124, 130) };
     private readonly Button setPassword = new() { Text = "Guardar contraseña…", AutoSize = true };
     private readonly Button removePassword = new() { Text = "Quitar contraseña", AutoSize = true };
+    private readonly Label addin = new() { AutoSize = true, MaximumSize = new Size(420, 0), Padding = new Padding(0, 6, 0, 0) };
+    private readonly Button installAddin = new() { Text = "Instalar add-in", AutoSize = true };
+    private readonly Button removeAddin = new() { Text = "Quitar add-in", AutoSize = true };
+    private readonly Button copyPml = new() { Text = "Cargar en un E3D abierto…", AutoSize = true };
+    private readonly AddinSetup addinSetup = AddinSetup.ForUser();
+    private AddinStatus? addinStatus;
     private string? editing;
 
     public bool Changed { get; private set; }
@@ -31,8 +37,8 @@ internal sealed class ProjectsDialog : Form
         Font = new Font("Segoe UI", 9.5f);
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
-        ClientSize = new Size(720, 400);
-        MinimumSize = new Size(640, 380);
+        ClientSize = new Size(760, 520);
+        MinimumSize = new Size(680, 480);
         module.Items.AddRange(["DESIGN", "PARAGON", "DRAW", "ISODRAFT"]);
         auth.Items.AddRange(["password", "windows"]);
 
@@ -63,6 +69,10 @@ internal sealed class ProjectsDialog : Form
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Padding = new Padding(0, 12, 0, 0) };
         actions.Controls.AddRange([save, delete]);
         Row("", actions);
+        Row("Add-in de E3D", addin);
+        var addinRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        addinRow.Controls.AddRange([installAddin, removeAddin, copyPml]);
+        Row("", addinRow);
 
         Controls.Add(form);
         Controls.Add(left);
@@ -76,6 +86,9 @@ internal sealed class ProjectsDialog : Form
         delete.Click += (_, _) => Delete();
         setPassword.Click += (_, _) => SetPassword();
         removePassword.Click += (_, _) => RemovePassword();
+        installAddin.Click += (_, _) => InstallAddin();
+        removeAddin.Click += (_, _) => RemoveAddin();
+        copyPml.Click += (_, _) => CopyPml();
         auth.SelectedIndexChanged += (_, _) => UpdateLogin();
         user.TextChanged += (_, _) => UpdateLogin();
         project.TextChanged += (_, _) => UpdateLogin();
@@ -115,6 +128,80 @@ internal sealed class ProjectsDialog : Form
         user.Text = p?.User ?? "";
         auth.SelectedItem = p?.Auth ?? "password";
         UpdateLogin();
+        _ = UpdateAddinAsync(p?.Name);
+    }
+
+    // ---- E3D add-in --------------------------------------------------------------------------------------------
+
+    /// <summary>Reads the project's init chain (it may be on a network share): off the interface thread.</summary>
+    private async Task UpdateAddinAsync(string? projectName)
+    {
+        addinStatus = null;
+        installAddin.Enabled = false;
+        removeAddin.Enabled = addinSetup.HasInstalled;
+        copyPml.Enabled = ProjectAddin.Package(runtime) is not null;
+        if (projectName is null) { addin.Text = "guarda el proyecto primero"; addin.ForeColor = Color.FromArgb(120, 124, 130); return; }
+        addin.Text = "comprobando…";
+        addin.ForeColor = Color.FromArgb(120, 124, 130);
+        AddinStatus status;
+        try { status = await Task.Run(() => ProjectAddin.Check(runtime, projectName, addinSetup)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            addin.Text = "no se ha podido comprobar: " + e.Message;
+            return;
+        }
+        if (editing != projectName) return;   // another project was picked meanwhile
+        addinStatus = status;
+        var where = status.CanInstall ? "" : (status.State == AddinState.Ok ? "" : "\n" + status.WhyNoInstall);
+        addin.Text = (status.State switch
+        {
+            AddinState.Ok => "instalado: ",
+            AddinState.Missing => "falta: ",
+            AddinState.Outdated => "desactualizado: ",
+            _ => "",
+        }) + status.Detail + where;
+        addin.ForeColor = status.State == AddinState.Ok ? Color.FromArgb(33, 128, 84) : Color.FromArgb(196, 98, 16);
+        installAddin.Enabled = status.CanInstall && status.State != AddinState.Ok;
+        installAddin.Text = status.State == AddinState.Outdated ? "Actualizar add-in" : "Instalar add-in";
+    }
+
+    private void InstallAddin()
+    {
+        if (addinStatus is not { } status || editing is null || ProjectAddin.Package(runtime) is not { } package) return;
+        try
+        {
+            var done = addinSetup.Install(status, package);
+            Say("Add-in registrado. Las ventanas de E3D que abras a partir de ahora cargan Nexus. " + string.Join(" · ", done));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Say("No se ha podido registrar: " + e.Message);
+        }
+        _ = UpdateAddinAsync(editing);
+    }
+
+    private void RemoveAddin()
+    {
+        if (MessageBox.Show(this,
+                "¿Quitar el registro del add-in que hizo Nexus?\n\nCada fichero vuelve a estar como antes (su copia .nexus.bak) o se borra si lo creó Nexus. Las ventanas de E3D que abras después no cargarán Nexus.",
+                "Quitar add-in", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
+        try { Say(string.Join(" · ", addinSetup.Remove())); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Say("No se ha podido quitar: " + e.Message); }
+        _ = UpdateAddinAsync(editing);
+    }
+
+    private void CopyPml()
+    {
+        if (ProjectAddin.Package(runtime) is not { } package) return;
+        var folder = addinSetup.HasInstalled && Directory.Exists(addinSetup.InstalledFolder(package))
+            ? addinSetup.InstalledFolder(package) : package.Folder;
+        Clipboard.SetText(AddinSetup.PmlToLoad(folder));
+        MessageBox.Show(this,
+            "PML copiado. En el E3D que ya tienes abierto, pégalo en la ventana de comandos (Command Window) y pulsa Enter: " +
+            "Nexus arranca en ese E3D hasta que lo cierres y aparece en la lista de sesiones.\n\n" +
+            "No hace falta reiniciar E3D. Si lo desactivas desde aquí, vuelve a pegar el PML para activarlo.",
+            "Cargar en un E3D abierto", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     private void UpdateLogin()

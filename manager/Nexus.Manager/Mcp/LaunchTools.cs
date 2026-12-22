@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Text.Json.Nodes;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
@@ -18,7 +18,9 @@ public sealed class LaunchTools(ISessionSource sessions, PipeNames names, TimePr
         List the E3D projects Nexus can start in the background: name (for start_session), project, mdb, module,
         user and login ("stored": the password is in the Windows Credential Manager, so it starts with no dialog;
         "missing": the user must save it first in the Nexus program; "windows": Windows authentication).
-        Passwords are never shown.
+        addin: whether E3D, opened by the user with a window, loads the Nexus add-in for that project ("ok",
+        "missing", "outdated", "unknown"); background sessions load it themselves. Only the user changes it, in the
+        Nexus program. Passwords are never shown.
         """)]
     public JsonArray ListProjects()
     {
@@ -27,7 +29,14 @@ public sealed class LaunchTools(ISessionSource sessions, PipeNames names, TimePr
         {
             ["name"] = p.Name, ["project"] = p.Project, ["mdb"] = p.Mdb, ["module"] = p.Module, ["user"] = p.User,
             ["login"] = p.Login,
+            ["addin"] = AddinWord(runtime, p.Name),
         }).ToArray());
+    }
+
+    private static string AddinWord(string runtime, string name)
+    {
+        try { return ProjectAddin.Check(runtime, name).Word; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return "unknown"; }
     }
 
     [McpServerTool(Name = "start_session", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]

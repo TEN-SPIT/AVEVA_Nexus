@@ -49,6 +49,16 @@ public static class RuntimeFolder
         return list;
     }
 
+    /// <summary>The init file and mon.exe a project starts E3D with (null when projects.json has none).</summary>
+    public static (string? Init, string? Mon) LaunchFiles(string runtime, string name)
+    {
+        var (_, root) = Load(runtime);
+        var key = root.Select(p => p.Key).FirstOrDefault(k => k.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (key is null || root[key] is not JsonObject cfg) return (null, null);
+        string? Text(string k) => cfg[k] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
+        return (Text("init"), Text("mon"));
+    }
+
     private static readonly string[] Launch = ["product", "module3d", "init", "mon"];
 
     /// <summary>

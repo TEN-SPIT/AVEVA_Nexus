@@ -24,9 +24,37 @@ The result is `manager/Nexus.Manager/bin/Release/net10.0/win-x64/publish/nexus.e
 
 ## Load the add-in in every E3D
 
-`scripts/register-addin.ps1 -Runtime <runtime dir> -AddinsDir <folder in CAF_ADDINS_PATH>` makes Design and Paragon
-load Nexus when they start, from any icon that uses that `CAF_ADDINS_PATH`. It adds two files of its own and changes
-none; `-Unregister` removes them. Run it again after each deploy.
+E3D loads the DLLs named in every `<Module>*Addins.xml` of the folders in `CAF_ADDINS_PATH` and of its own folder.
+`CAF_ADDINS_PATH` comes from the project's start scripts (a batch file the init file calls), not from
+the PMLLIB: the add-in is a .NET DLL, not PML.
+
+**From the program.** `scripts/publish-app.ps1 -Out <folder>` publishes NexusApp.exe with the add-in inside it
+(`addin\<version>\`). For each project, *Proyectos y contraseñas…* shows whether the E3D windows of that project will
+load Nexus (`ok`, `missing`, `outdated`), and `list_projects` / `nexus addin` report the same. Opening a project from the
+window registers the add-in first when it is missing or outdated; *Instalar/Actualizar add-in* does it by hand and
+*Quitar add-in* undoes it. Registering:
+
+- copies the DLLs to `%LOCALAPPDATA%\Nexus\addin\<version>\` (never into E3D's folder);
+- writes only Nexus's own lists, `DesignNexusAddins.xml` and `ParagonNexusAddins.xml`, in the first **local, writable**
+  folder of the project's `CAF_ADDINS_PATH` (or the folder that already holds them). Never a network folder (every user
+  of the project would load it), never E3D's install folder (administrator), never another list such as
+  `DesignAddins.xml`. When no folder qualifies the window says why: a local folder has to be added to
+  `CAF_ADDINS_PATH` in the project's start script;
+- keeps each file it replaces as `<file>.nexus.bak` and records what it wrote in
+  `%LOCALAPPDATA%\Nexus\addin\installed.json`; *Quitar add-in* (or `nexus addin remove`) puts every file back as it
+  was, or deletes the ones it created, and leaves alone a file changed by hand since.
+
+`CAF_ADDINS_PATH` is found by reading the init file and the batch files it calls (`set` and `call` lines), without
+running them.
+
+**An E3D that is already open without the add-in** does not need a restart: *Cargar en un E3D abierto…* (or
+`nexus addin pml`) copies five lines of PML (`import` of the DLL, `using namespace`, `HostConfig.Start()`), the same
+the background sessions run. Pasted once in that E3D's command window, Nexus runs there until E3D closes and the session
+appears in the list. Loaded this way it is not resident: switched off from the window it leaves the list, and is
+switched on again by pasting the PML again.
+
+**By hand.** `scripts/register-addin.ps1 -Runtime <runtime dir> -AddinsDir <folder in CAF_ADDINS_PATH>` writes the same
+two lists naming the runtime's current version; `-Unregister` removes them.
 
 ## The Nexus program (window)
 
@@ -82,6 +110,7 @@ Remove the old Python `nexus` server first (or give one of the two another name)
 | `nexus runtime [folder]` | show or set the Nexus runtime folder (the one with `Start-Nexus.ps1`). |
 | `nexus projects` | projects the runtime can start, and whether their login is stored. |
 | `nexus login [set\|remove] <name> [--user U]` | store (asked without echo) or remove a project's E3D password in the Windows Credential Manager. |
+| `nexus addin [status [<name>]\|install <name>\|remove\|pml]` | whether E3D loads the add-in for each project, register it, undo that, or print the PML that loads it in an open E3D. |
 | `nexus start <name> [--mdb NAME]` | open a background E3D, read-only, and wait until it registers. |
 | `nexus stop <session>` | close a background E3D that Nexus started, without saving (never one with a window). |
 | `nexus project list` | projects in the config file. |

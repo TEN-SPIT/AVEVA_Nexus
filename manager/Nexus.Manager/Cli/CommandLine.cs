@@ -22,6 +22,9 @@ public static class CommandLine
           readonly [session]          Claude may only read that session (the default)
           projects                    the projects the runtime can start, and whether their login is stored
           login [set|remove] <name> [--user U]
+          addin [status [<name>]|install <name>|remove|pml]
+                          whether E3D loads the Nexus add-in for each project; register it (in a local folder of the
+                          project's CAF_ADDINS_PATH, keeping .nexus.bak copies); undo that; the PML for an open E3D
                                       store (asked without echo) or remove a project's E3D password in the
                                       Windows Credential Manager
           start <name> [--mdb NAME]   open a background E3D (read-only) and wait until it registers
@@ -58,6 +61,8 @@ public static class CommandLine
                 return LaunchCommand.Projects(ConfigStore.FromEnvironment(), Console.Out, Console.Error);
             case "login":
                 return LaunchCommand.Login(args[1..], ConfigStore.FromEnvironment(), Console.Out, Console.Error);
+            case "addin":
+                return AddinCommand.Run(args[1..], ConfigStore.FromEnvironment(), Console.Out, Console.Error);
             case "stop":
                 return await LaunchCommand.StopAsync(args[1..], names, Console.Out, Console.Error);
             case "start":

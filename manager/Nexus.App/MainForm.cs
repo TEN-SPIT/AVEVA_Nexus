@@ -387,13 +387,37 @@ internal sealed class MainForm : Form
         var wanted = string.IsNullOrWhiteSpace(mdb.Text) ? null : mdb.Text.Trim();
         await RunAsync($"Abriendo {p.Name} en segundo plano…", async () =>
         {
-            var launcher = new SessionLauncher(RuntimeFolder.Require(store), names);
+            var runtime = RuntimeFolder.Require(store);
+            var addinNote = await Task.Run(() => EnsureAddin(runtime, p.Name));
+            var launcher = new SessionLauncher(runtime, names);
             var result = await launcher.StartAsync(p.Name, wanted, ct => control.ListAsync(ct), SessionLauncher.DefaultTimeout,
                 seconds => BeginInvoke(() => Status($"Abriendo {p.Name}: esperando a E3D ({seconds} s)…", Muted)),
                 CancellationToken.None);
-            Status(result.Message, result.Session is null ? Edit : On);
+            Status(result.Message + addinNote, result.Session is null ? Edit : On);
             selectNext = result.Session?.SessionId;
         });
+    }
+
+    /// <summary>
+    /// Opening a project also registers the E3D add-in for it when it is missing or outdated, so the E3D windows the
+    /// user opens later load Nexus too (background sessions load it from their start macro anyway). Never fails the
+    /// launch: what happened, or why it could not, comes back as a sentence for the status line.
+    /// </summary>
+    private static string EnsureAddin(string runtime, string project)
+    {
+        try
+        {
+            var setup = AddinSetup.ForUser();
+            var status = ProjectAddin.Check(runtime, project, setup);
+            if (status.State is AddinState.Ok or AddinState.Unknown) return "";
+            if (!status.CanInstall) return " Add-in de E3D sin registrar: " + status.WhyNoInstall;
+            setup.Install(status, ProjectAddin.Package(runtime)!);
+            return " Add-in de E3D registrado para este proyecto (Proyectos y contraseñas → Quitar add-in lo deshace).";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return " Add-in de E3D no registrado: " + e.Message;
+        }
     }
 
     private void Status(string text, Color color)
