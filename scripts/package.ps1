@@ -44,7 +44,7 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 # The window, with the add-in inside it (it registers it per project when asked).
 & (Join-Path $PSScriptRoot 'publish-app.ps1') -Out (Join-Path $stage 'app') -AddinFrom $AddinFrom | Out-Host
 # The Manager for Claude Code, with the same add-in so it reports the same version.
-& dotnet publish (Join-Path $repo 'manager\Nexus.Manager') -c Release -r win-x64 --self-contained -o (Join-Path $stage 'manager') -nologo -v:q
+& dotnet publish (Join-Path $repo 'manager\Nexus.Manager') -c Release -r win-x64 --self-contained -o (Join-Path $stage 'manager') -nologo -v:q -p:DebugType=none -p:DebugSymbols=false
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
 Copy-Item (Join-Path $stage 'app\addin') (Join-Path $stage 'manager\addin') -Recurse
 

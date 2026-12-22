@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 if (-not [IO.Path]::IsPathRooted($Out)) { $Out = Join-Path $repo $Out }
 
-& dotnet publish (Join-Path $repo 'manager\Nexus.App') -c Release -r win-x64 --self-contained -o $Out -nologo -v:q
+& dotnet publish (Join-Path $repo 'manager\Nexus.App') -c Release -r win-x64 --self-contained -o $Out -nologo -v:q -p:DebugType=none -p:DebugSymbols=false
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed ($LASTEXITCODE)" }
 
 if (-not $AddinFrom) {
