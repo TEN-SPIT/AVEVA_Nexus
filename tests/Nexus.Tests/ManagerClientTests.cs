@@ -588,6 +588,55 @@ namespace Nexus.Tests
                 again.Stop();
             });
 
+            Program.Run("AcceptLoop_backs_off_while_accepts_keep_failing_and_resets_after_one_succeeds", () =>
+            {
+                Check.Equal(0, AVEVA_Nexus.Http.AcceptLoop.DelayAfter(0), "no failure, no wait");
+                Check.Equal(AVEVA_Nexus.Http.AcceptLoop.FirstDelayMs, AVEVA_Nexus.Http.AcceptLoop.DelayAfter(1), "first failure");
+                Check.Equal(AVEVA_Nexus.Http.AcceptLoop.FirstDelayMs * 2, AVEVA_Nexus.Http.AcceptLoop.DelayAfter(2), "doubles");
+                Check.Equal(AVEVA_Nexus.Http.AcceptLoop.MaxDelayMs, AVEVA_Nexus.Http.AcceptLoop.DelayAfter(1000), "capped");
+
+                // Three failures, one success, two failures, then stop: the waits grow, reset, and nothing spins.
+                var waits = new System.Collections.Generic.List<int>();
+                var handled = new System.Collections.Generic.List<int>();
+                int calls = 0;
+                var cts = new CancellationTokenSource();
+                Func<Task<int>> accept = () =>
+                {
+                    calls++;
+                    if (calls == 4) return Task.FromResult(42);
+                    if (calls == 7) { cts.Cancel(); }
+                    return Task.FromException<int>(new System.Net.HttpListenerException(995));
+                };
+                AVEVA_Nexus.Http.AcceptLoop.RunAsync(accept, handled.Add, () => true, null, cts.Token,
+                    (ms, ct) => { waits.Add(ms); return Task.CompletedTask; }).Wait(Wait);
+                Check.Equal("42", string.Join(",", handled), "the accepted request is handled");
+                Check.Equal("10,20,40,10,20,40", string.Join(",", waits), "waits grow, reset after the success");
+                Check.Equal(7, calls, "stops once cancelled");
+            });
+
+            Program.Run("AcceptLoop_stops_without_waiting_when_the_listener_is_closed", () =>
+            {
+                int calls = 0, waits = 0;
+                bool done = AVEVA_Nexus.Http.AcceptLoop.RunAsync<int>(
+                    () => { calls++; return Task.FromException<int>(new ObjectDisposedException("listener")); },
+                    _ => { }, () => false, null, CancellationToken.None,
+                    (ms, ct) => { waits++; return Task.CompletedTask; }).Wait(Wait);
+                Check.True(done, "returns");
+                Check.Equal(1, calls, "one accept");
+                Check.Equal(0, waits, "no wait");
+            });
+
+            Program.Run("AcceptLoop_failing_for_real_costs_few_accepts", () =>
+            {
+                // With the real Task.Delay: half a second of failures is a handful of accepts, not thousands.
+                int calls = 0;
+                var cts = new CancellationTokenSource(500);
+                AVEVA_Nexus.Http.AcceptLoop.RunAsync<int>(
+                    () => { Interlocked.Increment(ref calls); return Task.FromException<int>(new System.Net.HttpListenerException(995)); },
+                    _ => { }, () => true, null, cts.Token).Wait(Wait);
+                Check.True(calls >= 2 && calls <= 12, "accepts in 0.5 s: " + calls);
+            });
+
             Program.Run("PortSelection_retries_another_port_when_the_bind_fails", () =>
             {
                 var ports = new Queue<int>(new[] { 7001, 7002, 7003 });
@@ -654,7 +703,8 @@ namespace Nexus.Tests
                     SimpleHttpServer.Prefix = PortSelection.LoopbackPrefix(port);
                     server.Start();
                     Check.True(server.IsRunning, "running");
-                    using (var client = new System.Net.Http.HttpClient())
+                    // A gateway that stops accepting fails here in seconds, not after HttpClient's 100 s.
+                    using (var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(15) })
                     {
                         Check.True(client.GetAsync(PortSelection.LoopbackPrefix(port) + "api/Health").Result.IsSuccessStatusCode,
                             "answers on the chosen address");

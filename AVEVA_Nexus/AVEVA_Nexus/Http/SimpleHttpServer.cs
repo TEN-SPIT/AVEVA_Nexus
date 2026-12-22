@@ -138,28 +138,13 @@ namespace AVEVA_Nexus.Http
             Console.WriteLine("HTTP Server Stopped");
         }
 
-        private async Task ListenLoop(HttpListener listener, CancellationTokenSource cts)
-        {
-            while (!cts.IsCancellationRequested)
-            {
-                try
-                {
-                    var context =
-                        await listener.GetContextAsync();
-
-                    _ = Task.Run(
-                        () => ProcessRequest(context));
-                }
-                catch (Exception ex)
-                {
-                    Trace.Line(ex.Message);
-                    bool stillListening;
-                    try { stillListening = listener.IsListening; }
-                    catch (ObjectDisposedException) { stillListening = false; }
-                    if (!stillListening) break;   // closed under us: do not spin on the error
-                }
-            }
-        }
+        private Task ListenLoop(HttpListener listener, CancellationTokenSource cts) =>
+            AcceptLoop.RunAsync(
+                listener.GetContextAsync,
+                context => { _ = Task.Run(() => ProcessRequest(context)); },
+                () => listener.IsListening,
+                ex => Trace.Line(ex.Message),
+                cts.Token);
 
         private async Task ProcessRequest(
             HttpListenerContext context)

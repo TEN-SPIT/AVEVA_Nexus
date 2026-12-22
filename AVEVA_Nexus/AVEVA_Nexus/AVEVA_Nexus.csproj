@@ -162,6 +162,7 @@
     <Compile Include="Services\QueryService.cs" />
     <Compile Include="Validation\PmlInputValidator.cs" />
     <Compile Include="Validation\RequestGuards.cs" />
+    <Compile Include="Http\AcceptLoop.cs" />
     <Compile Include="Http\PortSelection.cs" />
     <Compile Include="Integration\ManagerClient.cs" />
     <Compile Include="Config\AutoStartPolicy.cs" />
