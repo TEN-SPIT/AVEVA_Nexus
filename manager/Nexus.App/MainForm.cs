@@ -211,9 +211,11 @@ internal sealed class MainForm : Form
         }
         var known = sessions.Select(s => s.Pid).ToHashSet();
         var unregistered = 0;
+        var loading = 0;
         foreach (var p in OpenE3d().Where(p => !known.Contains(p.Id)))
         {
             unregistered++;
+            if (StillLoading(p)) loading++;
             var item = new ListViewItem(["no registrado", "", "", "", p.ProcessName, "", "con ventana", "-", p.Id.ToString(), ""])
             { ForeColor = Muted, ToolTipText = "Este E3D no se ha registrado en esta ventana: no tiene el add-in, aún está cargando, o lo registró otro programa Nexus." };
             list.Items.Add(item);
@@ -221,14 +223,26 @@ internal sealed class MainForm : Form
         if (list.SelectedItems.Count == 0 && list.Items.Count > 0 && list.Items[0].Tag is Session)
             list.Items[0].Selected = true; // nothing chosen yet: the first session, so the buttons are ready
         list.EndUpdate();
-        if (unregistered > 0 && !registry.IsOwner && OtherManagers() is { Length: > 0 } others)
-            Status($"Otro programa Nexus lleva el registro de sesiones ({others}). Ciérralo: tus E3D no pueden aparecer " +
-                   "aquí hasta entonces. Esta ventana lo tomará en unos 10 s.", Edit);
+        // An E3D registers when its module has finished loading, which takes a minute or two: until then it is only
+        // "no registrado". Another Nexus program holding the registry (Claude Code's nexus.exe) is normal use.
+        if (unregistered > 0 && loading == unregistered)
+            Status("E3D está cargando: aparecerá con Nexus cuando termine de abrir el módulo.", Muted);
+        else if (unregistered > 0)
+            Status("Hay un E3D sin registrar. Si no tiene el add-in, usa «Cargar en un E3D abierto…» en Proyectos y contraseñas, " +
+                   "o ábrelo de nuevo después de registrar el add-in." +
+                   (!registry.IsOwner && OtherManagers() is { Length: > 0 } others ? $" El registro de sesiones lo lleva {others}." : ""), Edit);
         else if (list.Items.Count == 0)
             Status("No hay ningún E3D abierto con Nexus. Abre E3D como siempre: aparecerá aquí cuando acabe de cargar.", Muted);
         else if (!busy)
             Status($"{sessions.Count} sesión(es) con Nexus. Selecciona una para activarla o cambiar su permiso.", Muted);
         UpdateButtons();
+    }
+
+    /// <summary>An E3D opened less than three minutes ago, which may still be loading its module.</summary>
+    private static bool StillLoading(Process p)
+    {
+        try { return DateTime.Now - p.StartTime < TimeSpan.FromMinutes(3); }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
     }
 
     /// <summary>Other Nexus processes (an old <c>nexus serve</c> or <c>nexus mcp</c>), for the warning.</summary>
