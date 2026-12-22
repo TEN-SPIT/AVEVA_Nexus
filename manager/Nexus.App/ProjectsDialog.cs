@@ -24,21 +24,33 @@ internal sealed class ProjectsDialog : Form
     private readonly Button installAddin = new() { Text = "Instalar add-in", AutoSize = true };
     private readonly Button removeAddin = new() { Text = "Quitar add-in", AutoSize = true };
     private readonly Button copyPml = new() { Text = "Cargar en un E3D abierto…", AutoSize = true };
+    private readonly TextBox init = new() { Width = 360 };
+    private readonly TextBox mon = new() { Width = 360 };
+    private readonly TextBox product = new() { Width = 100 };
+    private readonly TextBox module3d = new() { Width = 100 };
+    private readonly ComboBox icons = new() { Width = 360, DropDownStyle = ComboBoxStyle.DropDownList, FormattingEnabled = true };
+    private readonly Label launchState = new() { AutoSize = true, MaximumSize = new Size(440, 0), Padding = new Padding(0, 6, 0, 0) };
     private readonly AddinSetup addinSetup = AddinSetup.ForUser();
     private AddinStatus? addinStatus;
     private string? editing;
+    private IReadOnlyList<OpenE3dLaunch.Shortcut>? shortcuts;
+    private int checkNumber;
+    private bool fromIcon; // a draft from an open E3D: its init comes from the person's icon for that project
 
     public bool Changed { get; private set; }
 
-    public ProjectsDialog(string runtime)
+    public ProjectsDialog(string runtime) : this(runtime, null) { }
+
+    /// <summary>With a draft: opens as a new project filled from an open E3D, for the person to confirm and save.</summary>
+    public ProjectsDialog(string runtime, RuntimeProject? draft)
     {
         this.runtime = runtime;
         Text = "Proyectos y contraseñas";
         Font = new Font("Segoe UI", 9.5f);
         StartPosition = FormStartPosition.CenterParent;
         MinimizeBox = false;
-        ClientSize = new Size(760, 520);
-        MinimumSize = new Size(680, 480);
+        ClientSize = new Size(820, 700);
+        MinimumSize = new Size(720, 560);
         module.Items.AddRange(["DESIGN", "PARAGON", "DRAW", "ISODRAFT"]);
         auth.Items.AddRange(["password", "windows"]);
 
@@ -60,6 +72,14 @@ internal sealed class ProjectsDialog : Form
         Row("Módulo", module);
         Row("Usuario", user);
         Row("Inicio de sesión", auth);
+        Row("Arranque de E3D", icons);
+        Row("Fichero de arranque (init)", Browse(init, "Fichero de arranque de E3D (*.init;*.bat)|*.init;*.bat|Todos los ficheros|*.*"));
+        Row("mon.exe", Browse(mon, "mon.exe|mon.exe|Programas (*.exe)|*.exe"));
+        var advanced = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+        advanced.Controls.AddRange([new Label { Text = "producto", AutoSize = true, Padding = new Padding(0, 6, 0, 0) }, product,
+            new Label { Text = "módulo de arranque", AutoSize = true, Padding = new Padding(8, 6, 0, 0) }, module3d]);
+        Row("Avanzado", advanced);
+        Row("", launchState);
         Row("Contraseña", login);
         var passwordRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
         passwordRow.Controls.AddRange([setPassword, removePassword]);
@@ -92,10 +112,112 @@ internal sealed class ProjectsDialog : Form
         auth.SelectedIndexChanged += (_, _) => UpdateLogin();
         user.TextChanged += (_, _) => UpdateLogin();
         project.TextChanged += (_, _) => UpdateLogin();
+        icons.Format += (_, e) => e.Value = e.ListItem is OpenE3dLaunch.Shortcut sc ? $"Usar el icono «{sc.Name}»" : e.ListItem?.ToString();
+        icons.SelectionChangeCommitted += (_, _) =>
+        {
+            if (icons.SelectedItem is not OpenE3dLaunch.Shortcut sc) return;
+            init.Text = sc.Launch.Init ?? "";
+            mon.Text = sc.Launch.Mon ?? "";
+            product.Text = sc.Launch.Product ?? "";
+            module3d.Text = sc.Launch.Module3d ?? "";
+        };
+        foreach (var box in new[] { init, mon, project })
+            box.TextChanged += (_, _) => _ = CheckLaunchAsync();
         Load(null);
+        _ = LoadIconsAsync();
+        if (draft is not null)
+        {
+            fromIcon = true;
+            list.ClearSelected();
+            Show(null);
+            name.Text = draft.Name;
+            project.Text = draft.Project;
+            mdb.Text = draft.Mdb ?? "";
+            module.Text = draft.Module;
+            user.Text = draft.User ?? "";
+            Say(draft.Project.Length == 0
+                ? "Este E3D no tiene Nexus, así que no dice su proyecto: escribe el código y la MDB. El arranque se toma de tu icono de E3D para ese proyecto. Luego «Guardar proyecto»."
+                : "Datos leídos del E3D abierto. Revisa el arranque (sale de tu icono de E3D para ese proyecto) y pulsa «Guardar proyecto».");
+        }
     }
 
     private static TextBox Field() => new() { Width = 220 };
+
+    private Control Browse(TextBox box, string filter)
+    {
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+        var button = new Button { Text = "…", Width = 32, Height = box.Height + 2 };
+        button.Click += (_, _) =>
+        {
+            using var pick = new OpenFileDialog { Filter = filter, CheckFileExists = true };
+            try { if (File.Exists(box.Text)) pick.InitialDirectory = Path.GetDirectoryName(box.Text); } catch (ArgumentException) { }
+            if (pick.ShowDialog(this) == DialogResult.OK) box.Text = pick.FileName;
+        };
+        row.Controls.AddRange([box, button]);
+        return row;
+    }
+
+    // ---- How E3D is started ------------------------------------------------------------------------------------
+
+    /// <summary>The person's E3D icons (.lnk), read once and off the interface thread.</summary>
+    private async Task LoadIconsAsync()
+    {
+        icons.Items.Clear();
+        icons.Items.Add("buscando tus iconos de E3D…");
+        icons.SelectedIndex = 0;
+        try { shortcuts = await Task.Run(() => OpenE3dLaunch.Shortcuts()); }
+        catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception) { shortcuts = []; }
+        FillIcons();
+    }
+
+    private void FillIcons()
+    {
+        if (shortcuts is null) return;
+        icons.Items.Clear();
+        icons.Items.Add(shortcuts.Count == 0 ? "no hay iconos de E3D en el escritorio ni en el menú Inicio" : "elegir de un icono de E3D…");
+        var code = project.Text.Trim();
+        // The icons whose name has the project code first: they are the ones that most likely open it.
+        foreach (var sc in shortcuts.OrderByDescending(x => code.Length > 0 && x.Name.Contains(code, StringComparison.OrdinalIgnoreCase)))
+            icons.Items.Add(sc);
+        icons.SelectedIndex = 0;
+        if (editing is null && (fromIcon || string.IsNullOrWhiteSpace(init.Text)) && code.Length > 0)
+            _ = PickIconAsync(code);
+    }
+
+    /// <summary>For a new project: the first icon whose init defines it fills the launch fields.</summary>
+    private async Task PickIconAsync(string code)
+    {
+        if (shortcuts is null) return;
+        var found = await Task.Run(() => OpenE3dLaunch.ShortcutsFor(code, shortcuts));
+        if (found.FirstOrDefault() is not { } best || editing is not null || !project.Text.Trim().Equals(code, StringComparison.OrdinalIgnoreCase)) return;
+        icons.SelectedItem = best;
+        init.Text = best.Launch.Init ?? "";
+        mon.Text = best.Launch.Mon ?? "";
+        product.Text = best.Launch.Product ?? "";
+        module3d.Text = best.Launch.Module3d ?? "";
+    }
+
+    private LaunchSettings CurrentLaunch() => new(Blank(init.Text), Blank(mon.Text), Blank(product.Text), Blank(module3d.Text));
+
+    private static string? Blank(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+    /// <summary>Reads the init chain (often on a network share) off the interface thread; the last call wins.</summary>
+    private async Task CheckLaunchAsync()
+    {
+        var number = ++checkNumber;
+        var code = project.Text.Trim();
+        var launch = CurrentLaunch();
+        if (code.Length == 0) { launchState.Text = "pon el código del proyecto E3D"; launchState.ForeColor = Color.FromArgb(120, 124, 130); return; }
+        launchState.Text = "comprobando el arranque…";
+        launchState.ForeColor = Color.FromArgb(120, 124, 130);
+        await Task.Delay(400);
+        if (number != checkNumber) return;
+        var check = await Task.Run(() => LaunchCheck.Of(code, launch));
+        if (number != checkNumber) return;
+        launchState.Text = check.Summary;
+        launchState.ForeColor = !check.CanStart ? Color.FromArgb(180, 40, 40)
+            : check.Warnings.Count > 0 ? Color.FromArgb(196, 98, 16) : Color.FromArgb(33, 128, 84);
+    }
 
     private void Load(string? select)
     {
@@ -127,7 +249,14 @@ internal sealed class ProjectsDialog : Form
         module.Text = p?.Module ?? "DESIGN";
         user.Text = p?.User ?? "";
         auth.SelectedItem = p?.Auth ?? "password";
+        var launch = RuntimeFolder.LaunchOf(runtime, p?.Name);
+        init.Text = launch.Init ?? "";
+        mon.Text = launch.Mon ?? "";
+        product.Text = launch.Product ?? "";
+        module3d.Text = launch.Module3d ?? "";
         UpdateLogin();
+        FillIcons();
+        _ = CheckLaunchAsync();
         _ = UpdateAddinAsync(p?.Name);
     }
 
@@ -235,9 +364,16 @@ internal sealed class ProjectsDialog : Form
         try
         {
             var p = Current();
-            RuntimeFolder.Save(runtime, p, editing);
+            var launch = CurrentLaunch();
+            var check = LaunchCheck.Of(p.Project, launch);
+            if (!check.CanStart && MessageBox.Show(this,
+                    $"Con este arranque Nexus no podrá abrir {p.Project}:\n\n{check.Summary}\n\n¿Guardar igualmente?",
+                    "Arranque de E3D", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+            RuntimeFolder.Save(runtime, p, editing, launch);
             Changed = true;
-            Say($"Proyecto {p.Name} guardado en {Path.Combine(runtime, "config", "projects.json")} (copia anterior: projects.json.bak).");
+            Say($"Proyecto {p.Name} guardado en {Path.Combine(runtime, "config", "projects.json")} (copia anterior: projects.json.bak)." +
+                (check.CanStart && check.Warnings.Count > 0 ? " Aviso: " + check.Summary : ""));
             Load(p.Name);
         }
         catch (Exception e) when (e is InvalidOperationException or IOException)

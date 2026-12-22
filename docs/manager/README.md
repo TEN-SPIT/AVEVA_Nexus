@@ -111,6 +111,7 @@ Remove the old Python `nexus` server first (or give one of the two another name)
 | `nexus projects` | projects the runtime can start, and whether their login is stored. |
 | `nexus login [set\|remove] <name> [--user U]` | store (asked without echo) or remove a project's E3D password in the Windows Credential Manager. |
 | `nexus addin [status [<name>]\|install <name>\|remove\|pml]` | whether E3D loads the add-in for each project, register it, undo that, or print the PML that loads it in an open E3D. |
+| `nexus launchfiles [<name>\|icons\|for <code>]` | How each project starts E3D (init file, mon.exe) and whether that init defines the project (`<CODE>000`, and the usual `ISO`/`MAC`/`PIC`); the E3D icons (.lnk) of this user, all or those that open a project code. |
 | `nexus start <name> [--mdb NAME]` | open a background E3D, read-only, and wait until it registers. |
 | `nexus stop <session>` | close a background E3D that Nexus started, without saving (never one with a window). |
 | `nexus project list` | projects in the config file. |
@@ -251,3 +252,24 @@ any password: the file holds no secret.
   as the Python server does (that fallback needs a writable session).
 - The Python server's prompts and the `nexus://session`, `nexus://projects`, `nexus://attributes/{type}` and
   `nexus://guide/safety` resources.
+
+## How a project is started
+
+Each project in `config\projects.json` names how E3D is started for it: `init` (the init file), `mon` (mon.exe) and
+the two words of the command line, `product` and `module3d` (`mon.exe PROD E3D init "<file>"`). In the program,
+*Proyectos y contraseñas* shows them under *Arranque de E3D*. They can be typed, browsed to, or copied from one of the
+person's E3D icons. A new project starts from the first project's values.
+
+**Checking the init.** The init chain is read, not run (`BatchEnv`). A project can start only if the chain defines
+`<CODE>000`, the folder of its databases. Without `<CODE>ISO`, `<CODE>MAC` or `<CODE>PIC` it can still start, with a
+warning. Saving an init that cannot start asks first. `start_session` refuses such a project at once, instead of
+waiting for E3D to give up. `list_projects` shows the result as `launch: ok | unconfirmed | invalid`.
+
+**Guardar como proyecto.** In the main window, *Guardar como proyecto…* on a selected E3D opens a new project filled
+from it:
+- From its registration: the code, MDB, module and user. For an E3D without Nexus, only the module (from des/cata/draft).
+- From the person's icon for that project: the init file and mon.exe.
+
+An E3D that is already open cannot tell its init file: once it is in a module, mon.exe has gone and des.exe runs with
+`-modswitch` only. The icons are read instead. Nothing is saved until the person presses *Guardar proyecto*, and the
+password is never read from anywhere.

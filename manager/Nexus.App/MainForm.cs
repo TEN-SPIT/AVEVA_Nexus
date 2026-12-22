@@ -29,6 +29,7 @@ internal sealed class MainForm : Form
     private readonly Button login = Action("Proyectos y contraseñas…");
     private readonly Button close = Action("Cerrar sesión");
     private readonly Button launch = Action("Abrir sesión en segundo plano");
+    private readonly Button saveAsProject = Action("Guardar como proyecto…");
     private readonly Label status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Muted };
     private readonly System.Windows.Forms.Timer refresh = new() { Interval = 2000 };
     private IReadOnlyList<Session> sessions = [];
@@ -71,7 +72,8 @@ internal sealed class MainForm : Form
             list.Columns.Add(title, width);
         list.SelectedIndexChanged += (_, _) => UpdateButtons();
 
-        var actions = Row(DockStyle.Top, 52, enable, disable, Spacer(), edit, readOnly, Spacer(), close);
+        var actions = Row(DockStyle.Top, 52, enable, disable, Spacer(), edit, readOnly, Spacer(), close, Spacer(), saveAsProject);
+        saveAsProject.Click += (_, _) => SaveAsProject();
         close.Click += async (_, _) => await CloseAsync();
         enable.Click += async (_, _) => await ChangeAsync("enable");
         disable.Click += async (_, _) => await ChangeAsync("disable");
@@ -159,6 +161,7 @@ internal sealed class MainForm : Form
         launch.Enabled = !busy && projects.SelectedItem is not null;
         login.Enabled = !busy;
         close.Enabled = !busy && s is not null && SessionStopper.WhyNot(s) is null;
+        saveAsProject.Enabled = !busy && list.SelectedItems.Count == 1;
     }
 
     private async Task RefreshAsync()
@@ -312,6 +315,32 @@ internal sealed class MainForm : Form
         {
             Status(e.Message, Edit);
         }
+    }
+
+    /// <summary>
+    /// Opens the projects dialog with a new project filled from the selected E3D: code, MDB, module and user from its
+    /// registration (nothing for an E3D without Nexus, but the module), the init file from the person's icon for that
+    /// project. Nothing is saved until they press Guardar; the password is never read from anywhere.
+    /// </summary>
+    private void SaveAsProject()
+    {
+        if (list.SelectedItems.Count != 1) return;
+        var runtime = RuntimeFolder.Find(store) ?? ChooseRuntime();
+        if (runtime is null) return;
+        var item = list.SelectedItems[0];
+        var s = item.Tag as Session;
+        var module = s?.Module ?? item.SubItems[4].Text switch
+        {
+            "des" => "DESIGN", "cata" => "PARAGON", "draft" => "DRAW", _ => null,
+        };
+        if (module is "Monitor" or "MONITOR") module = null;
+        IEnumerable<string> names;
+        try { names = RuntimeFolder.Projects(runtime).Select(p => p.Name).ToList(); }
+        catch (InvalidOperationException) { names = []; }
+        var draft = RuntimeFolder.Draft(names, s?.Project, s?.Mdb, module, s?.User);
+        using var dialog = new ProjectsDialog(runtime, draft);
+        dialog.ShowDialog(this);
+        if (dialog.Changed) LoadProjects();
     }
 
     private void EditProjects()

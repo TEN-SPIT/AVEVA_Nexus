@@ -4,6 +4,9 @@ using System.Text.Json.Nodes;
 namespace Nexus.Manager.Launch;
 
 /// <summary>A project the Nexus runtime can start (config\projects.json of the runtime). Never holds a password.</summary>
+/// <summary>How E3D is started for a project: init file, mon.exe, and the product/module words of its command line.</summary>
+public sealed record LaunchSettings(string? Init, string? Mon, string? Product, string? Module3d);
+
 public sealed record RuntimeProject(string Name, string Project, string? Mdb, string Module, string? User, string Auth)
 {
     /// <summary>How the session logs in: "windows", "stored" (password in the Credential Manager) or "missing".</summary>
@@ -52,11 +55,21 @@ public static class RuntimeFolder
     /// <summary>The init file and mon.exe a project starts E3D with (null when projects.json has none).</summary>
     public static (string? Init, string? Mon) LaunchFiles(string runtime, string name)
     {
+        var l = LaunchOf(runtime, name);
+        return (l.Init, l.Mon);
+    }
+
+    /// <summary>
+    /// How a project starts E3D: what projects.json has for it, or, for a name it does not have yet, what a new
+    /// project would get (the first project's values).
+    /// </summary>
+    public static LaunchSettings LaunchOf(string runtime, string? name)
+    {
         var (_, root) = Load(runtime);
-        var key = root.Select(p => p.Key).FirstOrDefault(k => k.Equals(name, StringComparison.OrdinalIgnoreCase));
-        if (key is null || root[key] is not JsonObject cfg) return (null, null);
+        var key = name is null ? null : root.Select(p => p.Key).FirstOrDefault(k => k.Equals(name, StringComparison.OrdinalIgnoreCase));
+        var cfg = key is not null && root[key] is JsonObject found ? found : NewEntry(root);
         string? Text(string k) => cfg[k] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : null;
-        return (Text("init"), Text("mon"));
+        return new LaunchSettings(Text("init"), Text("mon"), Text("product"), Text("module3d"));
     }
 
     private static readonly string[] Launch = ["product", "module3d", "init", "mon"];
@@ -66,7 +79,7 @@ public static class RuntimeFolder
     /// Fields this record does not know (product, init, mon, port...) are kept; a new project takes them from an
     /// existing one. A password is never written here: it goes to the Windows Credential Manager.
     /// </summary>
-    public static void Save(string runtime, RuntimeProject project, string? previousName = null)
+    public static void Save(string runtime, RuntimeProject project, string? previousName = null, LaunchSettings? launch = null)
     {
         Check(project);
         var (file, root) = Load(runtime);
@@ -83,6 +96,17 @@ public static class RuntimeFolder
         entry["module"] = project.Module;
         entry["user"] = project.User;
         entry["auth"] = project.Auth;
+        if (launch is not null)
+        {
+            void Put(string field, string? value)
+            {
+                if (string.IsNullOrWhiteSpace(value)) entry.Remove(field); else entry[field] = value.Trim();
+            }
+            Put("init", launch.Init);
+            Put("mon", launch.Mon);
+            Put("product", launch.Product);
+            Put("module3d", launch.Module3d);
+        }
         root[project.Name] = entry;
         Write(file, root);
     }
@@ -142,6 +166,27 @@ public static class RuntimeFolder
         var temporary = file + ".tmp";
         File.WriteAllText(temporary, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         File.Move(temporary, file, overwrite: true);
+    }
+
+    /// <summary>
+    /// A new project filled from an open E3D (its code, MDB, module and user), under a name no project has yet, such
+    /// as KEM_001-DES-ALL-MDS. Null fields stay for the person to fill in.
+    /// </summary>
+    public static RuntimeProject Draft(IEnumerable<string> existing, string? project, string? mdb, string? module, string? user)
+    {
+        static string Clean(string? s, string pattern) =>
+            s is null ? "" : System.Text.RegularExpressions.Regex.Replace(s.Trim().TrimStart('/'), pattern, "");
+        var code = Clean(project, "[^A-Za-z0-9]").ToUpperInvariant();
+        var db = Clean(mdb, @"[^A-Za-z0-9_\-]");
+        var stem = string.Join("_", new[] { code, db }.Where(x => x.Length > 0));
+        if (stem.Length == 0) stem = "NUEVO";
+        if (stem.Length > 36) stem = stem[..36];
+        var taken = existing.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var name = stem;
+        for (var n = 2; taken.Contains(name); n++) name = $"{stem}-{n}";
+        var word = Clean(module, "[^A-Za-z]").ToUpperInvariant();
+        return new RuntimeProject(name, code, db.Length > 0 ? "/" + db : null, word.Length > 0 ? word : "DESIGN",
+            string.IsNullOrWhiteSpace(user) ? null : Clean(user, @"[^A-Za-z0-9_.\-]").ToUpperInvariant(), "password");
     }
 
     public static RuntimeProject Project(string runtime, string name) =>

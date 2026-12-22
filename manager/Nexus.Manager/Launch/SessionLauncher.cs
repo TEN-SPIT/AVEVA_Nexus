@@ -58,6 +58,11 @@ public sealed partial class SessionLauncher(string runtime, PipeNames names)
         if (!File.Exists(script))
             throw new InvalidOperationException($"{script} does not exist.");
 
+        // A project whose init does not define it makes E3D quit after a long wait: say so now.
+        var check = LaunchCheck.For(runtime, project);
+        if (!check.CanStart)
+            throw new InvalidOperationException($"No se puede abrir {project.Name}: {check.Summary}");
+
         var launchId = Guid.NewGuid().ToString("N");
         var start = new ProcessStartInfo("powershell.exe")
         {

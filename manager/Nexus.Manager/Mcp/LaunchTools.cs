@@ -20,7 +20,9 @@ public sealed class LaunchTools(ISessionSource sessions, PipeNames names, TimePr
         "missing": the user must save it first in the Nexus program; "windows": Windows authentication).
         addin: whether E3D, opened by the user with a window, loads the Nexus add-in for that project ("ok",
         "missing", "outdated", "unknown"); background sessions load it themselves. Only the user changes it, in the
-        Nexus program. Passwords are never shown.
+        Nexus program. launch: whether its start files can open it ("ok"; "unconfirmed": the init defines
+        <CODE>000 but not every usual folder; "invalid": missing init or mon.exe, or the init does not define the
+        project, so start_session refuses it). Passwords are never shown.
         """)]
     public JsonArray ListProjects()
     {
@@ -30,7 +32,14 @@ public sealed class LaunchTools(ISessionSource sessions, PipeNames names, TimePr
             ["name"] = p.Name, ["project"] = p.Project, ["mdb"] = p.Mdb, ["module"] = p.Module, ["user"] = p.User,
             ["login"] = p.Login,
             ["addin"] = AddinWord(runtime, p.Name),
+            ["launch"] = LaunchWord(runtime, p),
         }).ToArray());
+    }
+
+    private static string LaunchWord(string runtime, RuntimeProject p)
+    {
+        try { return LaunchCheck.For(runtime, p).Word; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { return "unknown"; }
     }
 
     private static string AddinWord(string runtime, string name)
