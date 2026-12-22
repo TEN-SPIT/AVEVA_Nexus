@@ -45,15 +45,11 @@ the old Python server by hand (`claude mcp add nexus ...`), remove it with `clau
 
 | Skill | Use it for |
 |---|---|
-| `nexus-sessions` | Choosing the E3D session: `list_sessions`, `use_session`, checking module and MDB with `session_info` (E3D can stay in Monitor, where everything reads empty), what to do when a session is missing. |
+| `nexus-sessions` | Choosing, starting and closing E3D sessions, and working with two at once: `list_sessions`, `session` forms (id, `PROJECT/MDB`, MDB), `session_info` (E3D can stay in Monitor, where everything reads empty), Nexus off in the person's own E3D, `list_projects` / `start_session` / `stop_session`. |
 | `nexus-query` | Reading the model without blocking E3D: count first, narrow scope, paging, compact output, `batch`, `element_tree` vs `list_children`, `attribute_list`, dbrefs vs names; recipes (pipes by bore in a zone, compare an element with its copy, check a catalogue code is unused). |
-| `nexus-pml` | PML rules verified on E3D 3.1 and the Nexus guard rules. Reference only: the Manager has no PML or write tools until phase 3. |
+| `nexus-edit-safe` | Changing the model in a live session: edit mode only from the person (Permitir edición), read first, small `run_pml` steps that stop at the first error, read back, `save_work` one database at a time on an explicit yes; what each refusal means. |
+| `nexus-pml` | PML rules verified on E3D 3.1, the Nexus guard rules, `run_pml` / `pml_eval` / `call_pml_function` and sandbox files (`save_pml`). |
+| `nexus-audit` | Read-only data-quality audits of a site or zone with `audit_rules` / `audit_model`, paging, gaps (`warnings`, `truncated`), CSV export with `audit_export`. |
+| `nexus-catalog` | Paragon catalogue work: copy a support or component to a new code, check the code is free, compare copy and original, save, check from Design (two sessions). |
 
 Claude loads a skill when the task matches its description; you can also run it as `/nexus:nexus-query` and so on.
-
-## Coming in later phases
-
-- `nexus-edit-safe` - plan, apply, verify and save a model change (with the phase 3 write tools).
-- `nexus-audit` - read-only data-quality audits of a site or zone.
-- `nexus-catalog` - catalogue and spec work (Paragon).
-- Session start/stop from the Manager (`start_session` / `stop_session`, phase 2).

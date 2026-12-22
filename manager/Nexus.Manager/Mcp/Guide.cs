@@ -4,9 +4,6 @@ namespace Nexus.Manager.Mcp;
 public static class Guide
 {
     public const string Pml = """
-> Through the Nexus Manager (phase 1) only the read tools are available: run_pml, pml_eval, save_pml,
-> call_pml_function and save_work are still served by the Python MCP server.
-
 # PML cheat-sheet for the Nexus MCP
 
 ## How run_pml works
@@ -19,16 +16,15 @@ public static class Guide
   Local `!x` variables do not survive between lines/units. A missing variable comes back null.
 - Do not use `_` in variable names: `!!r_root` is read as `!!r` (verified on E3D 3.1).
 - On a graphical E3D do not put `@` in `$P` text: `$P @@0` prints just `@` (verified on E3D 3.1).
-- Blocked while Nexus is read-only (the default): check `session_info`. A write needs a graphical
-  E3D session where the person has switched Nexus to writable and granted Write on a database in the
-  Nexus panel. A headless session has no panel, so no database can be granted there: headless
-  editing is not available until the headless mode is redesigned. Ask the person; never try to
-  work around a refusal.
+- Blocked while the session is read-only (the default): check `session_info`. Only the person can
+  allow editing, in the Nexus program (*Permitir edición*) or with `nexus edit`, per session. Ask
+  them; never try to work around a refusal. `save_pml`, `delete_pml` and `list_pml` only touch the
+  sandbox folder and also work read-only.
 - `define function/method/object/form` cannot be typed in run_pml: write them with `save_pml`
   (name must start with `mcp`), run `PML REHASH` once for a NEW file, then call them with
   `call_pml_function` or from run_pml. Never `PML REHASH ALL` (refused: it rewrites shared
   pml.index files).
-- `pml_eval(["1 + 2", "NAME OF /SITE-A"])` evaluates single expressions (writable session only).
+- `pml_eval(["1 + 2", "NAME OF /SITE-A"])` evaluates single expressions (session in edit only).
 - `save_work(db)` is the ONLY way to save. `SAVEWORK` inside run_pml is refused.
 
 ## Reading

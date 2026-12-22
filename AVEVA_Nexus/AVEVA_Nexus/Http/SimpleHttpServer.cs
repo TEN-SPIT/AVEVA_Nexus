@@ -16,6 +16,7 @@ namespace AVEVA_Nexus.Http
     {
         private HttpListener _listener;
         private CancellationTokenSource _cts;
+        private string _boundPrefix;
 
         public const string DefaultPrefix = "http://localhost:5000/";
 
@@ -62,6 +63,12 @@ namespace AVEVA_Nexus.Http
         {
             // Starting twice used to replace the listener and the cancellation token under the loop that
             // was already serving, which broke it. Starting a running gateway is now a no-op.
+            // Except when somebody chose another address since (a start macro with SetPrefix after the automatic
+            // start on a free port): the gateway moves there.
+            if (IsRunning && _prefixIsExplicit && !string.Equals(_boundPrefix, Prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                Stop();
+            }
             if (IsRunning)
             {
                 Console.WriteLine("HTTP Server already running, Start ignored");
@@ -93,6 +100,7 @@ namespace AVEVA_Nexus.Http
 
             _cts = cts;
             _listener = listener;
+            _boundPrefix = Prefix;
 
             // The loop gets its own listener and token, so a Stop followed by a Start cannot
             // leave an old loop running against the new listener.
@@ -130,28 +138,13 @@ namespace AVEVA_Nexus.Http
             Console.WriteLine("HTTP Server Stopped");
         }
 
-        private async Task ListenLoop(HttpListener listener, CancellationTokenSource cts)
-        {
-            while (!cts.IsCancellationRequested)
-            {
-                try
-                {
-                    var context =
-                        await listener.GetContextAsync();
-
-                    _ = Task.Run(
-                        () => ProcessRequest(context));
-                }
-                catch (Exception ex)
-                {
-                    Trace.Line(ex.Message);
-                    bool stillListening;
-                    try { stillListening = listener.IsListening; }
-                    catch (ObjectDisposedException) { stillListening = false; }
-                    if (!stillListening) break;   // closed under us: do not spin on the error
-                }
-            }
-        }
+        private Task ListenLoop(HttpListener listener, CancellationTokenSource cts) =>
+            AcceptLoop.RunAsync(
+                listener.GetContextAsync,
+                context => { _ = Task.Run(() => ProcessRequest(context)); },
+                () => listener.IsListening,
+                ex => Trace.Line(ex.Message),
+                cts.Token);
 
         private async Task ProcessRequest(
             HttpListenerContext context)

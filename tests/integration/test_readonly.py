@@ -3,7 +3,7 @@ import pytest
 
 pytestmark = pytest.mark.readonly
 
-MESSAGE = "Nexus is in read-only mode (set NEXUS_READONLY=0 to allow PML execution)"
+MESSAGE = "Nexus is in read-only mode in this session: only the user can allow editing, in the Nexus program (Permitir edición) or with `nexus edit`"
 
 
 def test_readonly_blocks_execute_and_run(api):

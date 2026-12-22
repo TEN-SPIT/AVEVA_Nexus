@@ -19,5 +19,8 @@ public sealed record ProjectConfig
 
 public sealed record ManagerConfig
 {
+    /// <summary>The Nexus runtime folder that starts E3D sessions (Start-Nexus.ps1, versions, config\projects.json).</summary>
+    public string? Runtime { get; init; }
+
     public SortedDictionary<string, ProjectConfig> Projects { get; init; } = new(StringComparer.OrdinalIgnoreCase);
 }

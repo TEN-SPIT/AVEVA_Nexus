@@ -10,15 +10,17 @@ namespace Nexus.Manager.Mcp;
 public sealed class SessionTools(ISessionSource sessions, SessionSelector selector, NexusOperations nexus, TimeProvider time)
 {
     public const string SessionDescription =
-        "Session to use: its id, a unique prefix of the id, or PROJECT/MODULE. Omit to use the session chosen " +
-        "with use_session, or the only one running.";
+        "Session to use: its id, a unique prefix of the id, PROJECT/MDB, the MDB name, or PROJECT/MODULE. Omit to use " +
+        "the session chosen with use_session, or the only one running. With several sessions, always pass it.";
 
     [McpServerTool(Name = "list_sessions", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("""
-        List the E3D sessions registered with the Nexus Manager: id, project, mdb, module, user, port, graphical,
-        writable, age, and active (the session tool calls go to when they pass no `session`).
+        List the E3D sessions registered with the Nexus Manager: id, project, mdb, module, user, nexus (on, or off:
+        tools cannot reach it until the user switches it on), port, graphical, writable, age, and active (the session tool calls go to when they pass no `session`).
 
-        Call this first when several E3D are open, then use_session or pass `session` to the other tools.
+        Call this first when several E3D are open. To work with two sessions at once, pass `session` (id, id prefix,
+        PROJECT/MDB or the MDB name) on every call: calls to different sessions are independent and may run in
+        parallel. use_session only sets the default for calls that pass none.
         """)]
     public async Task<JsonArray> ListSessions(CancellationToken ct) =>
         SessionView.ToJson(await sessions.ListAsync(ct), time.GetUtcNow(), selector.ActiveId);

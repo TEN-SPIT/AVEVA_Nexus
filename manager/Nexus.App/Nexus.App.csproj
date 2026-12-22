@@ -1,0 +1,21 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- Lets the Linux CI build the solution (dotnet test manager); the app still runs on Windows only. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>NexusApp</AssemblyName>
+    <RootNamespace>Nexus.App</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>0.2.0</Version>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Nexus.Manager\Nexus.Manager.csproj" />
+  </ItemGroup>
+
+</Project>

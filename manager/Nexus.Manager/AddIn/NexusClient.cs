@@ -11,7 +11,8 @@ namespace Nexus.Manager.AddIn;
 /// <summary>
 /// HTTP client for the add-ins. Every Nexus response is an envelope {Success, Data, Error, Message, RequestId};
 /// this returns only Data and turns any failure into a <see cref="NexusException"/> the model can act on.
-/// Only read routes go through here, so a dropped connection is retried once.
+/// <see cref="CallAsync"/> is for read routes: a dropped connection is retried once. <see cref="SendAsync"/> is for
+/// routes that change something (PML, Work/Save, Sandbox): sent once and never repeated, since it may already have run.
 /// </summary>
 public sealed class NexusClient : IDisposable
 {
@@ -31,9 +32,20 @@ public sealed class NexusClient : IDisposable
 
     private readonly ConcurrentDictionary<string, HttpClient> clients = new();
 
-    public async Task<JsonNode?> CallAsync(
+    /// <summary>A read route: a dropped connection is repeated once.</summary>
+    public Task<JsonNode?> CallAsync(
         Session session, HttpMethod method, string path, IEnumerable<KeyValuePair<string, string?>>? query = null,
-        JsonNode? body = null, CancellationToken ct = default)
+        JsonNode? body = null, CancellationToken ct = default) =>
+        SendCoreAsync(session, method, path, query, body, write: false, ct);
+
+    /// <summary>A route that changes something: sent once, never repeated.</summary>
+    public Task<JsonNode?> SendAsync(Session session, HttpMethod method, string path, JsonNode? body = null,
+        CancellationToken ct = default) =>
+        SendCoreAsync(session, method, path, null, body, write: true, ct);
+
+    private async Task<JsonNode?> SendCoreAsync(
+        Session session, HttpMethod method, string path, IEnumerable<KeyValuePair<string, string?>>? query,
+        JsonNode? body, bool write, CancellationToken ct)
     {
         var http = clients.GetOrAdd(session.BaseUrl, Create);
         HttpResponseMessage response;
@@ -56,7 +68,14 @@ public sealed class NexusClient : IDisposable
             }
             catch (TaskCanceledException) when (!ct.IsCancellationRequested)
             {
-                throw new NexusException("Nexus did not answer in time (E3D may be busy with another request).");
+                throw new NexusException("Nexus did not answer in time (E3D may be busy with another request)." +
+                    (write ? " It may still have run: check the model before trying again." : ""));
+            }
+            catch (HttpRequestException e) when (write)
+            {
+                throw new NexusException(
+                    $"Connection to Nexus lost ({e.HttpRequestError}) during a request that changes the model; it was NOT " +
+                    "retried and may have run: check the model before trying again.");
             }
             catch (HttpRequestException) when (attempt == 1)
             {

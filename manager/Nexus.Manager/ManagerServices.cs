@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Nexus.Manager.AddIn;
+using Nexus.Manager.Audit;
 using Nexus.Manager.Control;
 using Nexus.Manager.Pipes;
 using Nexus.Manager.Registry;
@@ -33,6 +34,8 @@ public static class ManagerServices
         builder.Services.AddSingleton<SessionSelector>();
         builder.Services.AddSingleton<NexusClient>();
         builder.Services.AddSingleton<NexusOperations>();
+        builder.Services.AddSingleton<PmlOperations>();
+        builder.Services.AddSingleton<ModelAudit>();
         return builder;
     }
 }

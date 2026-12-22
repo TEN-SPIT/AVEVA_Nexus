@@ -63,6 +63,23 @@ namespace AVEVA_Nexus.Guard
             }
         }
 
+        // Edit on the whole MDB: Write for every database that E3D does not hold read-only and that is not value-only by
+        // default (CATA stays ValueOnly). Returns how many are Write now.
+        public int GrantWriteToAll()
+        {
+            lock (_lock)
+            {
+                int count = 0;
+                foreach (var k in _order)
+                {
+                    if (_readOnly[k] || _defaults[k] == DbState.ValueOnly) continue;
+                    _states[k] = DbState.Write;
+                    count++;
+                }
+                return count;
+            }
+        }
+
         // Back to the defaults: only the ValueOnly-by-default (CATA) databases stay open for reading.
         public void PanicAll()
         {

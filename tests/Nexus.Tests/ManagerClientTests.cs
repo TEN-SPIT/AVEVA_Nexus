@@ -83,6 +83,8 @@ namespace Nexus.Tests
             }
         }
 
+        sealed class LoopContext : SynchronizationContext { }
+
         static string NewPipeName()
         {
             return "nexus-test-" + Guid.NewGuid().ToString("N").Substring(0, 12);
@@ -93,10 +95,12 @@ namespace Nexus.Tests
             public volatile string Module = "Design";
             public volatile string Mdb = "/TST-MDB";
             public volatile bool Writable;
+            public volatile bool Enabled = true;
         }
 
         static ManagerClient NewClient(string pipe, Session session, Func<Stream> connect = null,
-            Func<RegisterMessage> register = null)
+            Func<RegisterMessage> register = null, Action<bool> setEnabled = null, Func<ManagerClient.SessionState> readState = null,
+            Action<bool> setWritable = null, bool quickListener = false)
         {
             return new ManagerClient("sid-1", new ManagerClient.Options
             {
@@ -106,10 +110,18 @@ namespace Nexus.Tests
                     SessionId = "sid-1", Pid = 42, Port = 5555, BaseUrl = "http://localhost:5555/",
                     Module = session.Module, Mdb = session.Mdb, Writable = session.Writable,
                 }),
-                ReadState = () => new ManagerClient.SessionState
+                ReadState = readState ?? (() => new ManagerClient.SessionState
                 {
-                    Module = session.Module, Mdb = session.Mdb, Writable = session.Writable
+                    Module = session.Module, Mdb = session.Mdb, Writable = session.Writable, Enabled = session.Enabled,
+                    Port = session.Enabled ? 5555 : 0, BaseUrl = session.Enabled ? "http://localhost:5555/" : null,
+                }),
+                ReadListener = !quickListener ? (Func<ManagerClient.SessionState>)null : () => new ManagerClient.SessionState
+                {
+                    Writable = session.Writable, Enabled = session.Enabled,
+                    Port = session.Enabled ? 5555 : 0, BaseUrl = session.Enabled ? "http://localhost:5555/" : null,
                 },
+                SetEnabled = setEnabled,
+                SetWritable = setWritable,
                 HeartbeatMs = 100,
                 ReconnectMs = 100,
             });
@@ -272,6 +284,161 @@ namespace Nexus.Tests
                     }
                     finally { client.Stop(); }
                 }
+            });
+
+            Program.Run("ManagerClient_Stop_and_IsRegistered_do_not_wait_for_a_Manager_that_stopped_reading", () =>
+            {
+                // A pipe write blocks until the other end reads it. Stop and IsRegistered used to take the write lock,
+                // so with a heartbeat stuck in the pipe they waited for ever (a CI run hung 12 min in the test below).
+                string name = NewPipeName();
+                var session = new Session();
+                using (var manager = new FakeManager(name))
+                {
+                    ManagerClient client = NewClient(name, session);
+                    client.Start();
+                    Check.True(manager.WaitForClient(), "connected");
+                    Check.True(manager.NextOf("register") != null, "register");
+                    Thread.Sleep(400);   // heartbeats every 100 ms and nobody reads them now: one is stuck in the pipe
+                    bool registered = false;
+                    Check.True(Task.Run(() => registered = client.IsRegistered).Wait(2000), "IsRegistered answers");
+                    Check.True(registered, "still registered");
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    Check.True(Task.Run(() => client.Stop(200)).Wait(3000), "Stop returns");
+                    Check.True(watch.ElapsedMilliseconds < 3000, "Stop took " + watch.ElapsedMilliseconds + " ms");
+                }
+            });
+
+            Program.Run("ManagerClient_switches_the_listener_when_the_manager_asks_and_reports_it", () =>
+            {
+                string name = NewPipeName();
+                var session = new Session();
+                using (var manager = new FakeManager(name))
+                {
+                    ManagerClient client = NewClient(name, session, setEnabled: on => session.Enabled = on);
+                    client.Start();
+                    try
+                    {
+                        Check.True(manager.WaitForClient(), "connected");
+                        Check.True(manager.NextOf("register") != null, "register");
+                        manager.Send("{\"type\":\"disable\",\"sessionId\":\"someone-else\"}");
+                        Check.True(manager.NextOf("update", 400) == null, "another session's request is ignored");
+                        manager.Send(ManagerClient.Serialize(new DisableMessage { SessionId = "sid-1" }));
+                        JObject up = manager.NextOf("update");
+                        Check.True(up != null && !(bool)up["enabled"] && (int)up["port"] == 0, "reported off, no port");
+                        Check.True(up != null && up["error"].Type == JTokenType.Null, "no error");
+                        Check.True(client.IsRegistered, "still registered while off");
+                        manager.Send(ManagerClient.Serialize(new EnableMessage { SessionId = "sid-1" }));
+                        up = manager.NextOf("update");
+                        Check.True(up != null && (bool)up["enabled"] && (int)up["port"] == 5555, "reported on, with its port");
+                    }
+                    finally { client.Stop(); }
+                }
+            });
+
+            Program.Run("ManagerClient_reports_a_switch_at_once_while_E3D_is_slow_to_answer", () =>
+            {
+                string name = NewPipeName();
+                var session = new Session();
+                var e3d = new ManualResetEvent(false);   // E3D does not answer until the end of the test
+                using (var manager = new FakeManager(name))
+                {
+                    ManagerClient client = NewClient(name, session, setEnabled: on => session.Enabled = on,
+                        readState: () => { e3d.WaitOne(); return null; }, quickListener: true);
+                    client.Start();
+                    try
+                    {
+                        Check.True(manager.WaitForClient(), "connected");
+                        Check.True(manager.NextOf("register") != null, "register");
+                        Thread.Sleep(300);   // a heartbeat started the slow read
+                        manager.Send(ManagerClient.Serialize(new DisableMessage { SessionId = "sid-1" }));
+                        JObject up = manager.NextOf("update", 1500);
+                        Check.True(up != null && !(bool)up["enabled"], "off reported without waiting for E3D");
+                        Check.Equal("Design", up == null ? null : (string)up["module"], "last known module kept");
+                        manager.Send(ManagerClient.Serialize(new EnableMessage { SessionId = "sid-1" }));
+                        up = manager.NextOf("update", 1500);
+                        Check.True(up != null && (bool)up["enabled"], "on again, reported at once");
+                    }
+                    finally { e3d.Set(); client.Stop(); }
+                }
+            });
+
+            Program.Run("ManagerClient_sets_edit_or_read_only_when_the_manager_asks_and_reports_it", () =>
+            {
+                string name = NewPipeName();
+                var session = new Session();
+                using (var manager = new FakeManager(name))
+                {
+                    ManagerClient client = NewClient(name, session, setWritable: w => session.Writable = w, quickListener: true);
+                    client.Start();
+                    try
+                    {
+                        Check.True(manager.WaitForClient(), "connected");
+                        Check.True(manager.NextOf("register") != null, "register");
+                        manager.Send(ManagerClient.Serialize(new AccessMessage { SessionId = "sid-1", Writable = true }));
+                        JObject up = manager.NextOf("update");
+                        Check.True(up != null && (bool)up["writable"], "reported writable");
+                        manager.Send(ManagerClient.Serialize(new AccessMessage { SessionId = "sid-1", Writable = false }));
+                        up = manager.NextOf("update");
+                        Check.True(up != null && !(bool)up["writable"], "reported read-only");
+                    }
+                    finally { client.Stop(); }
+                }
+            });
+
+            Program.Run("ManagerClient_reports_why_the_listener_could_not_be_switched", () =>
+            {
+                string name = NewPipeName();
+                using (var manager = new FakeManager(name))
+                {
+                    ManagerClient client = NewClient(name, new Session(),
+                        setEnabled: on => { throw new InvalidOperationException("a run is active"); });
+                    client.Start();
+                    try
+                    {
+                        Check.True(manager.WaitForClient(), "connected");
+                        Check.True(manager.NextOf("register") != null, "register");
+                        manager.Send(ManagerClient.Serialize(new DisableMessage { SessionId = "sid-1" }));
+                        JObject up = manager.NextOf("update");
+                        Check.True(up != null && (string)up["error"] == "a run is active", "the reason");
+                        Check.True(up != null && (bool)up["enabled"], "still on");
+                    }
+                    finally { client.Stop(); }
+                }
+            });
+
+            Program.Run("ManagerClient_keeps_the_last_module_when_E3D_cannot_be_read", () =>
+            {
+                string name = NewPipeName();
+                var session = new Session();
+                using (var manager = new FakeManager(name))
+                {
+                    ManagerClient client = NewClient(name, session);
+                    client.Start();
+                    try
+                    {
+                        Check.True(manager.WaitForClient(), "connected");
+                        Check.True(manager.NextOf("register") != null, "register");
+                        session.Module = null;
+                        session.Mdb = null;
+                        session.Writable = true;
+                        JObject up = manager.NextOf("update");
+                        Check.True(up != null && (string)up["module"] == "Design" && (string)up["mdb"] == "/TST-MDB", "kept");
+                    }
+                    finally { client.Stop(); }
+                }
+            });
+
+            Program.Run("AvevaGate_CaptureUiContextIfAny_never_goes_back_to_direct", () =>
+            {
+                try
+                {
+                    AvevaGate.CaptureUiContextIfAny(null);
+                    Check.Equal("direct", AvevaGate.Mode, "nothing captured");
+                    AvevaGate.CaptureUiContextIfAny(new LoopContext());
+                    AvevaGate.CaptureUiContextIfAny(null);
+                    Check.Equal("ui-thread", AvevaGate.Mode, "kept");
+                }
+                finally { AvevaGate.Reset(); }
             });
 
             Program.Run("ManagerClient_sends_bye_on_stop_and_writes_nothing_after", () =>
@@ -443,6 +610,55 @@ namespace Nexus.Tests
                 again.Stop();
             });
 
+            Program.Run("AcceptLoop_backs_off_while_accepts_keep_failing_and_resets_after_one_succeeds", () =>
+            {
+                Check.Equal(0, AVEVA_Nexus.Http.AcceptLoop.DelayAfter(0), "no failure, no wait");
+                Check.Equal(AVEVA_Nexus.Http.AcceptLoop.FirstDelayMs, AVEVA_Nexus.Http.AcceptLoop.DelayAfter(1), "first failure");
+                Check.Equal(AVEVA_Nexus.Http.AcceptLoop.FirstDelayMs * 2, AVEVA_Nexus.Http.AcceptLoop.DelayAfter(2), "doubles");
+                Check.Equal(AVEVA_Nexus.Http.AcceptLoop.MaxDelayMs, AVEVA_Nexus.Http.AcceptLoop.DelayAfter(1000), "capped");
+
+                // Three failures, one success, two failures, then stop: the waits grow, reset, and nothing spins.
+                var waits = new System.Collections.Generic.List<int>();
+                var handled = new System.Collections.Generic.List<int>();
+                int calls = 0;
+                var cts = new CancellationTokenSource();
+                Func<Task<int>> accept = () =>
+                {
+                    calls++;
+                    if (calls == 4) return Task.FromResult(42);
+                    if (calls == 7) { cts.Cancel(); }
+                    return Task.FromException<int>(new System.Net.HttpListenerException(995));
+                };
+                AVEVA_Nexus.Http.AcceptLoop.RunAsync(accept, handled.Add, () => true, null, cts.Token,
+                    (ms, ct) => { waits.Add(ms); return Task.CompletedTask; }).Wait(Wait);
+                Check.Equal("42", string.Join(",", handled), "the accepted request is handled");
+                Check.Equal("10,20,40,10,20,40", string.Join(",", waits), "waits grow, reset after the success");
+                Check.Equal(7, calls, "stops once cancelled");
+            });
+
+            Program.Run("AcceptLoop_stops_without_waiting_when_the_listener_is_closed", () =>
+            {
+                int calls = 0, waits = 0;
+                bool done = AVEVA_Nexus.Http.AcceptLoop.RunAsync<int>(
+                    () => { calls++; return Task.FromException<int>(new ObjectDisposedException("listener")); },
+                    _ => { }, () => false, null, CancellationToken.None,
+                    (ms, ct) => { waits++; return Task.CompletedTask; }).Wait(Wait);
+                Check.True(done, "returns");
+                Check.Equal(1, calls, "one accept");
+                Check.Equal(0, waits, "no wait");
+            });
+
+            Program.Run("AcceptLoop_failing_for_real_costs_few_accepts", () =>
+            {
+                // With the real Task.Delay: half a second of failures is a handful of accepts, not thousands.
+                int calls = 0;
+                var cts = new CancellationTokenSource(500);
+                AVEVA_Nexus.Http.AcceptLoop.RunAsync<int>(
+                    () => { Interlocked.Increment(ref calls); return Task.FromException<int>(new System.Net.HttpListenerException(995)); },
+                    _ => { }, () => true, null, cts.Token).Wait(Wait);
+                Check.True(calls >= 2 && calls <= 12, "accepts in 0.5 s: " + calls);
+            });
+
             Program.Run("PortSelection_retries_another_port_when_the_bind_fails", () =>
             {
                 var ports = new Queue<int>(new[] { 7001, 7002, 7003 });
@@ -489,6 +705,43 @@ namespace Nexus.Tests
                 }
             });
 
+            Program.Run("SimpleHttpServer_moves_to_an_address_chosen_after_the_automatic_start", () =>
+            {
+                FieldInfo field = typeof(SimpleHttpServer).GetField("_prefix", BindingFlags.NonPublic | BindingFlags.Static);
+                FieldInfo isExplicit = typeof(SimpleHttpServer).GetField("_prefixIsExplicit", BindingFlags.NonPublic | BindingFlags.Static);
+                string oldPrefix = SimpleHttpServer.Prefix;
+                object oldExplicit = isExplicit.GetValue(null);
+                string oldPort = Environment.GetEnvironmentVariable("NEXUS_PORT");
+                var server = new SimpleHttpServer();
+                try
+                {
+                    Environment.SetEnvironmentVariable("NEXUS_PORT", null);
+                    isExplicit.SetValue(null, false);
+                    server.Start();
+                    string automatic = SimpleHttpServer.Prefix;
+                    server.Start();
+                    Check.Equal(automatic, SimpleHttpServer.Prefix, "a second start changes nothing");
+                    int port = PortSelection.PickFreeLoopbackPort();
+                    SimpleHttpServer.Prefix = PortSelection.LoopbackPrefix(port);
+                    server.Start();
+                    Check.True(server.IsRunning, "running");
+                    // A gateway that stops accepting fails here in seconds, not after HttpClient's 100 s.
+                    using (var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(15) })
+                    {
+                        Check.True(client.GetAsync(PortSelection.LoopbackPrefix(port) + "api/Health").Result.IsSuccessStatusCode,
+                            "answers on the chosen address");
+                        Check.Throws<AggregateException>(() => client.GetAsync(automatic + "api/Health").Result.Dispose(), "left the first one");
+                    }
+                }
+                finally
+                {
+                    server.Stop();
+                    Environment.SetEnvironmentVariable("NEXUS_PORT", oldPort);
+                    isExplicit.SetValue(null, oldExplicit);
+                    field.SetValue(null, oldPrefix);
+                }
+            });
+
             Program.Run("PortSelection_BaseUrlOf_gives_a_callable_address", () =>
             {
                 Check.Equal("http://localhost:5001/", PortSelection.BaseUrlOf("http://localhost:5001/"), "localhost");
@@ -518,6 +771,12 @@ namespace Nexus.Tests
                 Check.True(!AutoStartPolicy.Decide(Env("NEXUS_AUTOSTART", "0", "NEXUS_PORT", "5001"), n => true).Start,
                     "NEXUS_AUTOSTART=0 wins over NEXUS_PORT and the manager");
                 Check.True(AutoStartPolicy.Decide(Env("NEXUS_AUTOSTART", "1"), n => true).Start, "NEXUS_AUTOSTART=1");
+                Check.True(!AutoStartPolicy.Decide(Env(), n => true, resident: true).Start,
+                    "graphical: waits for the person even with the manager running");
+                Check.True(AutoStartPolicy.Decide(Env("NEXUS_AUTOSTART", "1"), n => true, resident: true).Start,
+                    "graphical with NEXUS_AUTOSTART=1");
+                Check.True(AutoStartPolicy.Decide(Env("NEXUS_PORT", "5001"), n => false, resident: true).Start,
+                    "graphical with NEXUS_PORT");
             });
         }
     }

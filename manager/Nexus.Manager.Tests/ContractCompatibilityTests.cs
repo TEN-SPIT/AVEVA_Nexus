@@ -35,8 +35,14 @@ public class ContractCompatibilityTests
         Assert.Null(session.Token);
 
         Assert.Null(handler.Handle(Wire(new HeartbeatMessage { SessionId = "abc" })));
-        handler.Handle(Wire(new UpdateMessage { SessionId = "abc", Module = "DESIGN", Mdb = "/DEMO", Writable = false }));
+        handler.Handle(Wire(new UpdateMessage { SessionId = "abc", Module = "DESIGN", Mdb = "/DEMO", Writable = false, Port = 50123 }));
         Assert.Equal("DESIGN", Assert.Single(registry.Live()).Module);
+
+        handler.Handle(Wire(new UpdateMessage { SessionId = "abc", Enabled = false, Error = "why" }));
+        var off = Assert.Single(registry.Live());
+        Assert.Equal((false, "why", "DESIGN"), (off.Enabled, off.LastError, off.Module));
+        Assert.Equal(PipeMessage.Switch("abc", true).Type, new EnableMessage().Type);
+        Assert.Equal(PipeMessage.Switch("abc", false).Type, new DisableMessage().Type);
 
         handler.Handle(Wire(new ByeMessage { SessionId = "abc" }));
         Assert.Empty(registry.Live());

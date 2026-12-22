@@ -34,7 +34,7 @@ namespace Nexus.Tests
                     if (ex != null)
                     {
                         Check.Equal(403, ex.StatusCode, "status");
-                        Check.Equal("Nexus is in read-only mode (set NEXUS_READONLY=0 to allow PML execution)", ex.Message, "message");
+                        Check.Equal("Nexus is in read-only mode in this session: only the user can allow editing, in the Nexus program (Permitir edición) or with `nexus edit`", ex.Message, "message");
                     }
                 }));
 

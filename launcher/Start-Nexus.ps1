@@ -2,13 +2,14 @@
   Start-Nexus.ps1 - launches AVEVA E3D in TTY (headless) mode for a project and
   starts the Nexus HTTP gateway inside that session.
 
-  Usage:  .\Start-Nexus.ps1 -Project <code> [-Port 5001] [-NoWait]
+  Usage:  .\Start-Nexus.ps1 -Project <code> [-Port 5001] [-Mdb /NAME] [-NoWait]
   Config: <runtime>\config\projects.json  (one entry per project)
   DLL:    <runtime>\versions\<first line of current.txt>\  (fallback: <runtime>\bin\)
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Project,
     [int]$Port = 0,
+    [string]$Mdb = '',  # another MDB of the project instead of the one in projects.json
     [switch]$NoWait,
     [switch]$Visible,  # normal console window, no output redirection (for debugging)
     [switch]$Writable  # start with NEXUS_READONLY=0: allows PML/Execute and PML/Run (read-only is the default)
@@ -23,11 +24,19 @@ $all = Get-Content $cfgFile -Raw | ConvertFrom-Json
 $cfg = $all.$Project
 if (-not $cfg) { throw "Project '$Project' not found in $cfgFile" }
 if ($Port -eq 0) { $Port = [int]$cfg.port }
+if ($Mdb) {
+    if ($Mdb -notmatch '^/?[A-Za-z0-9_\-]+$') { throw "'$Mdb' is not an MDB name" }
+    if (-not $Mdb.StartsWith('/')) { $Mdb = "/$Mdb" }
+    $cfg.mdb = $Mdb
+}
 
 # LOCAL variant: the gateway listens on localhost only, so no token is required.
 $token = ''
 
 $runDir = Join-Path $root "run\$Project"
+# Started by the Nexus Manager: a folder of its own per launch, so several sessions of one project can run at once.
+$launchId = [Environment]::GetEnvironmentVariable('NEXUS_LAUNCH_ID')
+if ($launchId -and $launchId -match '^[A-Za-z0-9_\-]+$') { $runDir = Join-Path $runDir $launchId }
 New-Item -ItemType Directory -Force $runDir | Out-Null
 $pidFile = Join-Path $runDir 'e3d.pid'
 
@@ -82,6 +91,11 @@ $args = $args | Where-Object { $_ }
 $log = Join-Path $runDir 'stdout.log'
 # The WMI-created process does not inherit this script's environment, so NEXUS_READONLY is set in the command line.
 $writableEnv = if ($Writable) { 'set NEXUS_READONLY=0&& ' } else { '' }
+# Set by the Nexus Manager when it starts the session, so the add-in registers with it under that launch id.
+foreach ($name in 'NEXUS_LAUNCH_ID', 'NEXUS_MANAGER_PIPE') {
+    $value = [Environment]::GetEnvironmentVariable($name)
+    if ($value -and $value -match '^[A-Za-z0-9_\-]+$') { $writableEnv += "set $name=$value&& " }
+}
 $cmd = "cmd /c cd /d `"$root`" && set PDMS_CONSOLE_IDENTIFIER=nexus$Port.&& $writableEnv`"$($cfg.mon)`" $($args -join ' ') > `"$log`" 2>&1"
 $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = $root }
 if ($r.ReturnValue -ne 0) { throw "WMI Create failed (code $($r.ReturnValue))" }

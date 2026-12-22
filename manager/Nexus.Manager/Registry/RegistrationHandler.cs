@@ -6,7 +6,8 @@ namespace Nexus.Manager.Registry;
 /// The protocol logic of one add-in pipe connection, without I/O: takes a line, returns the reply (or null).
 /// A connection may only refer to the sessions it registered itself.
 /// </summary>
-public sealed class RegistrationHandler(SessionRegistry registry)
+/// <param name="send">Sends a request of the Manager to the add-in over this connection; null when it cannot.</param>
+public sealed class RegistrationHandler(SessionRegistry registry, Func<PipeMessage, CancellationToken, Task>? send = null)
 {
     private readonly HashSet<string> owned = new(StringComparer.OrdinalIgnoreCase);
 
@@ -35,11 +36,21 @@ public sealed class RegistrationHandler(SessionRegistry registry)
                 registry.Touch(message.SessionId);
                 return null;
             case "update":
-                registry.Touch(message.SessionId, s => s with
+                var enabled = message.Enabled;
+                var (port, url, problem) = enabled == true ? Address(message) : (0, "", null);
+                if (problem is not null)
+                    return PipeMessage.Error(problem);
+                registry.Touch(message.SessionId, s =>
                 {
-                    Module = message.Module ?? s.Module,
-                    Mdb = message.Mdb ?? s.Mdb,
-                    Writable = message.Writable ?? s.Writable,
+                    s = s with
+                    {
+                        Module = message.Module ?? s.Module,
+                        Mdb = message.Mdb ?? s.Mdb,
+                        Writable = message.Writable ?? s.Writable,
+                        LastError = message.Failure ?? s.LastError,
+                    };
+                    // An add-in older than enable/disable does not say whether it is on: nothing changes.
+                    return enabled is null ? s : s with { Enabled = enabled.Value, Port = port, BaseUrl = url };
                 });
                 return null;
             case "bye":
@@ -65,16 +76,25 @@ public sealed class RegistrationHandler(SessionRegistry registry)
             return PipeMessage.Error("register needs a sessionId.");
         if (m.Pid is not > 0)
             return PipeMessage.Error("register needs a pid.");
-        if (m.Port is not (> 0 and <= 65535))
-            return PipeMessage.Error("register needs a port between 1 and 65535.");
-        var baseUrl = string.IsNullOrWhiteSpace(m.BaseUrl) ? $"http://localhost:{m.Port}" : m.BaseUrl.TrimEnd('/');
-        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttp || !uri.IsLoopback)
-            return PipeMessage.Error($"baseUrl must be an http URL on this machine (loopback); got '{m.BaseUrl}'.");
+        var enabled = m.Enabled ?? true;
+        var (port, baseUrl, problem) = enabled ? Address(m) : (0, "", null);
+        if (problem is not null)
+            return PipeMessage.Error(problem);
 
         registry.Register(new Session(
-            m.SessionId, m.LaunchId, m.Pid.Value, m.Port.Value, baseUrl, m.Token, m.Project, m.Mdb, m.Module, m.User,
-            m.E3dVersion, m.Graphical ?? false, m.Writable ?? false, m.AddinVersion, default, default));
+            m.SessionId, m.LaunchId, m.Pid.Value, port, baseUrl, m.Token, m.Project, m.Mdb, m.Module, m.User,
+            m.E3dVersion, m.Graphical ?? false, m.Writable ?? false, m.AddinVersion, default, default, enabled), send);
         owned.Add(m.SessionId);
         return PipeMessage.Ack(m.SessionId);
+    }
+
+    private static (int Port, string BaseUrl, string? Problem) Address(PipeMessage m)
+    {
+        if (m.Port is not (> 0 and <= 65535))
+            return (0, "", $"{m.Type} needs a port between 1 and 65535.");
+        var baseUrl = string.IsNullOrWhiteSpace(m.BaseUrl) ? $"http://localhost:{m.Port}" : m.BaseUrl.TrimEnd('/');
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttp || !uri.IsLoopback)
+            return (0, "", $"baseUrl must be an http URL on this machine (loopback); got '{m.BaseUrl}'.");
+        return (m.Port.Value, baseUrl, null);
     }
 }

@@ -84,6 +84,7 @@
     <Reference Include="Microsoft.CSharp" />
     <Reference Include="System.Data" />
     <Reference Include="System.Net.Http" />
+    <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
@@ -142,6 +143,9 @@
     <Compile Include="Controllers\MonitorController.cs" />
     <Compile Include="Guard\GuardStartup.cs" />
     <Compile Include="Guard\HostConfigGuard.cs" />
+    <Compile Include="Guard\SessionAccess.cs" />
+    <Compile Include="Guard\DiscardSequence.cs" />
+    <Compile Include="Addin\MainWindow.cs" />
     <Compile Include="Services\GuardService.cs" />
     <Compile Include="Services\MonitorService.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
@@ -158,6 +162,7 @@
     <Compile Include="Services\QueryService.cs" />
     <Compile Include="Validation\PmlInputValidator.cs" />
     <Compile Include="Validation\RequestGuards.cs" />
+    <Compile Include="Http\AcceptLoop.cs" />
     <Compile Include="Http\PortSelection.cs" />
     <Compile Include="Integration\ManagerClient.cs" />
     <Compile Include="Config\AutoStartPolicy.cs" />
