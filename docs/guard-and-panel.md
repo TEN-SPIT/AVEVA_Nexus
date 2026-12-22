@@ -35,13 +35,16 @@ Per database of the current MDB, in memory only (`GuardState`):
 | `VALUE_ONLY` | An element may be named as a value (`PSPEC /A150`, `Q ... OF`), but not after `CE`, `INCLUDE`/`INCL`, `REORDER`, `CLAIM`, `EXTRACT`, nor on the right of `=`. |
 | `WRITE` | May be edited and saved. Refused (400) for a database that E3D reports as read-only. |
 
-- Databases of type `CATA` start as `VALUE_ONLY`; every other database starts `BLOCKED`.
+- Catalogue databases (specifications live in them too; the E3D API calls the type `Catalogue`, PML calls it `CATA`) and
+  databases that E3D holds read-only start as `VALUE_ONLY`; every other database starts `BLOCKED`.
+- *Permitir edición* in the Nexus window sets every database that E3D does not hold read-only to `WRITE`. In Design the
+  catalogues are read-only in E3D and stay `VALUE_ONLY`; in Paragon the ones the user can write are opened.
 - Grants belong to the session. They are reset to the defaults when the MDB changes and cleared when Nexus is stopped
   (`HostConfig.Stop()` also revokes every panel cookie). Nothing is persisted.
 - Master switch: Nexus starts read-only (`NEXUS_READONLY` is on unless it is exactly `0`). While it is on,
   `PML/Execute`, `PML/Run` and `Work/Save` answer 403 whatever the database states say. The panel toggles it
   (`Guard/Mode`); so does the mode control of the E3D form (`HostConfig.SetWritable`).
-- Panic (`Guard/Panic`): every database goes back to its default state (`BLOCKED`, or `VALUE_ONLY` for `CATA`) and the
+- Panic (`Guard/Panic`): every database goes back to its default state (`BLOCKED`, or `VALUE_ONLY` for catalogue and read-only databases) and the
   master switch goes to read-only.
 
 ## Opening the panel

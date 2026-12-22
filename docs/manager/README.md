@@ -81,7 +81,7 @@ two lists naming the runtime's current version; `-Unregister` removes them.
    password.
 
 Every session starts **read-only**. *Permitir edición* (or `nexus edit`) allows PML runs and opens every database
-of the MDB that E3D does not hold read-only (catalogues stay value-only); *Solo lectura* closes them again.
+of the MDB that E3D does not hold read-only (in Design the catalogues and specs stay value-only: usable in PSPEC/SPREF, not editable); *Solo lectura* closes them again.
 Switching Nexus off also returns the session to read-only. No MCP tool can change the permission. Saving is
 separate: only `save_work`, one database at a time.
 

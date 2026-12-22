@@ -19,7 +19,17 @@ namespace AVEVA_Nexus.Guard
         readonly Dictionary<string, bool> _readOnly = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         readonly List<string> _order = new List<string>();
 
-        // CATA databases start ValueOnly (catalogue reads), everything else Blocked.
+        // The E3D API (DbType.ToString()) says "Catalogue"; "Catalog" is its alias and "CATA" the PML name. Specifications
+        // live in catalogue databases too: E3D has no separate type for them.
+        static readonly HashSet<string> CatalogueTypes =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Catalogue", "Catalog", "CATA" };
+
+        // ValueOnly for catalogue databases and for those E3D holds read-only (they can only be referenced), else Blocked.
+        static DbState DefaultFor(DbInfo d)
+        {
+            return d.IsReadOnly || CatalogueTypes.Contains(d.Type ?? "") ? DbState.ValueOnly : DbState.Blocked;
+        }
+
         public void Reset(IEnumerable<DbInfo> dbs)
         {
             lock (_lock)
@@ -28,7 +38,7 @@ namespace AVEVA_Nexus.Guard
                 foreach (var d in dbs ?? Enumerable.Empty<DbInfo>())
                 {
                     if (d == null || string.IsNullOrEmpty(d.Name) || _states.ContainsKey(d.Name)) continue;
-                    var st = string.Equals(d.Type, "CATA", StringComparison.OrdinalIgnoreCase) ? DbState.ValueOnly : DbState.Blocked;
+                    var st = DefaultFor(d);
                     _order.Add(d.Name);
                     _states[d.Name] = st;
                     _defaults[d.Name] = st;
@@ -63,8 +73,8 @@ namespace AVEVA_Nexus.Guard
             }
         }
 
-        // Edit on the whole MDB: Write for every database that E3D does not hold read-only and that is not value-only by
-        // default (CATA stays ValueOnly). Returns how many are Write now.
+        // Edit on the whole MDB: Write for every database that E3D does not hold read-only. Catalogues
+        // included: Design holds them read-only, Paragon opens them to be edited. Returns how many are Write now.
         public int GrantWriteToAll()
         {
             lock (_lock)
@@ -72,7 +82,7 @@ namespace AVEVA_Nexus.Guard
                 int count = 0;
                 foreach (var k in _order)
                 {
-                    if (_readOnly[k] || _defaults[k] == DbState.ValueOnly) continue;
+                    if (_readOnly[k]) continue;
                     _states[k] = DbState.Write;
                     count++;
                 }
@@ -80,7 +90,7 @@ namespace AVEVA_Nexus.Guard
             }
         }
 
-        // Back to the defaults: only the ValueOnly-by-default (CATA) databases stay open for reading.
+        // Back to the defaults: catalogue and read-only databases ValueOnly, the rest Blocked.
         public void PanicAll()
         {
             lock (_lock)

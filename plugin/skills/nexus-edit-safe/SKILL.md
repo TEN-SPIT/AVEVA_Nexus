@@ -22,7 +22,7 @@ PML syntax and the guard rules are in the `nexus-pml` skill and the resource `ne
 
 Every session starts **read-only**. Only the person switches it, in the **Nexus window** (`NexusApp.exe`):
 select the session, **Permitir edición** (and back with **Solo lectura**). That opens every database of the MDB
-that E3D does not hold read-only; catalogues may stay value-only. Switching Nexus off also returns to read-only.
+that E3D does not hold read-only; in Design the catalogues and specs stay value-only (usable in PSPEC/SPREF). Switching Nexus off also returns to read-only.
 
 There is no tool for this and you must not look for one: no scripts, no config or `projects.json` edits, no
 `nexus edit` from a shell, no environment variables (`NEXUS_READONLY`...), no HTTP calls to an add-in port.

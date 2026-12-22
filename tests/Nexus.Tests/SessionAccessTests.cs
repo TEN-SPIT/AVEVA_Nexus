@@ -18,7 +18,7 @@ namespace Nexus.Tests
                 AuditLog.ResetForTests(log);
                 GuardState.Current = new GuardState();
                 GuardStartup.ResetForTests();
-                body(new FakeProvider().AddDb("PI/DESI/X", "DESI").AddDb("PI/CATA", "CATA").AddDb("PI/RO", "DESI", "READ"));
+                body(new FakeProvider().AddDb("PI/DESI/X", "DESI").AddDb("PI/CATA", "Catalogue").AddDb("PI/RO", "DESI", "READ"));
             }
             finally
             {
@@ -37,8 +37,8 @@ namespace Nexus.Tests
                 SessionAccess.Set(m, true);
                 Check.True(!ReadOnlyMode.IsOn, "PML allowed");
                 Check.Equal(DbState.Write, GuardState.Current.Get("PI/DESI/X"), "design db writable");
-                Check.Equal(DbState.ValueOnly, GuardState.Current.Get("PI/CATA"), "catalogue stays value-only");
-                Check.Equal(DbState.Blocked, GuardState.Current.Get("PI/RO"), "a read-only db is not opened");
+                Check.Equal(DbState.Write, GuardState.Current.Get("PI/CATA"), "a catalogue E3D can write (Paragon) is opened");
+                Check.Equal(DbState.ValueOnly, GuardState.Current.Get("PI/RO"), "a read-only db is not opened");
             }));
 
             Program.Run("SessionAccess_read_only_closes_everything_again", () => Setup(m =>

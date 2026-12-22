@@ -27,7 +27,7 @@ whether other sessions on the MDB can be listed (the Sessions tab shows only thi
 ## Limitations found while documenting
 
 - The delete cap is 50 `DELETE` statements per script (a constant in `PmlScan`), not "elements deleted per run, configurable by env" as the spec says.
-- Panic restores each database's default state, so `CATA` databases stay `VALUE_ONLY` (the spec said "all BLOCKED").
+- Panic restores each database's default state, so catalogue and read-only databases stay `VALUE_ONLY` (the spec said "all BLOCKED").
 - Acknowledging a violation does not make Nexus writable again; the person must switch the mode. `GuardLocked` clears only on a successful save.
 - The refusal texts in `PmlScan` still mention the MCP tool names (`save_work`, `run_pml`); harmless, but they say "tool" where the caller may be raw HTTP.
 - A reference to a name that does not exist is skipped (creation). A typo in an existing element's name therefore reads as a creation.

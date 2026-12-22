@@ -26,11 +26,13 @@ namespace AVEVA_Nexus.Guard
                 if (st == DbState.ValueOnly)
                 {
                     if (PmlScan.UsedForEditing(script, token))
-                        return token + " is in database " + db + ", which is read-only for this session: it may be queried (e.g. PSPEC), not navigated to, included or assigned.";
+                        return token + " is in database " + db + ", which is read-only for this session: it may be used as a value (e.g. PSPEC, SPREF), not navigated to, included or assigned.";
                 }
                 else if (st != DbState.Write)
                 {
-                    return token + " is in database " + db + ", which is blocked for writing. Allow it first or avoid touching that element.";
+                    return token + " is in database " + db + ", which is blocked in this session. Only the person at E3D can open it: \"Permitir edici\u00f3n\" in the Nexus window "
+                        + "(every database E3D does not hold read-only), or this database alone in the \"Permisos\" tab of the Nexus panel "
+                        + "(Panel button of the NexusMCP form in E3D). Otherwise avoid that element.";
                 }
             }
             return null;

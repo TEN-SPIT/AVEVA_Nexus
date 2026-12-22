@@ -7,7 +7,7 @@ namespace AVEVA_Nexus.Guard
 {
     // Read-only or edit for the whole session, set by a person from the Nexus program (the Manager's `access` request;
     // no MCP tool can send it). Edit: PML runs allowed and every database that E3D does not hold read-only set to Write
-    // (CATA stays value-only). Read-only: PML runs refused and every database back to its default. Saving still goes only
+    // (in Paragon that includes the catalogues; Design holds them read-only). Read-only: PML runs refused and every database back to its default. Saving still goes only
     // through Work/Save. Audited with tool "manager". Pure logic: no Aveva.* references.
     public static class SessionAccess
     {
